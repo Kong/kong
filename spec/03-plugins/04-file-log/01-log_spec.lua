@@ -250,6 +250,19 @@ for _, strategy in helpers.each_strategy() do
         },
       }
 
+      local route_full = bp.routes:insert {
+        hosts = { "file_logging_full.test" },
+      }
+
+      bp.plugins:insert {
+        route = { id = route_full.id },
+        name = "file-log",
+        config = {
+          path = "/dev/full",
+          reopen = true,
+        },
+      }
+
       local route10 = bp.routes:insert {
         hosts = { "file_logging10.test" },
         response_buffering = true,
@@ -327,6 +340,29 @@ for _, strategy in helpers.each_strategy() do
       assert.same(uuid, log_message.request.headers["file-log-uuid"])
       assert.is_number(log_message.request.size)
       assert.is_number(log_message.response.size)
+    end)
+
+    it("reports write failures to the error log", function()
+      if not pl_path.exists("/dev/full") then
+        pending("requires /dev/full")
+      end
+
+      helpers.clean_logfile()
+
+      local res = assert(proxy_client:send({
+        method = "GET",
+        path = "/status/200",
+        headers = {
+          ["Host"] = "file_logging_full.test",
+        },
+      }))
+      assert.res_status(200, res)
+
+      assert.logfile().has.line(
+        "[file-log] failed to write to the file: No space left on device while logging request",
+        true,
+        10
+      )
     end)
 
     describe("custom log values by lua", function()

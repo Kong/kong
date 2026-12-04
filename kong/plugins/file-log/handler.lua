@@ -50,13 +50,20 @@ local function log(conf, message)
     if fd < 0 then
       local errno = ffi.errno()
       kong.log.err("failed to open the file: ", ffi.string(C.strerror(errno)))
-
-    else
-      file_descriptors[conf.path] = fd
+      return
     end
+
+    file_descriptors[conf.path] = fd
   end
 
-  C.write(fd, msg, #msg)
+  local written = tonumber(C.write(fd, msg, #msg))
+  if written < 0 then
+    local errno = ffi.errno()
+    kong.log.err("failed to write to the file: ", ffi.string(C.strerror(errno)))
+
+  elseif written < #msg then
+    kong.log.err("partial write to the file: wrote ", written, " of ", #msg, " bytes")
+  end
 end
 
 
