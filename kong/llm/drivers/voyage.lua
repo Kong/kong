@@ -12,10 +12,14 @@ local ai_shared = require("kong.llm.drivers.shared")
 local socket_url = require "socket.url"
 local string_gsub = string.gsub
 local ai_plugin_ctx = require("kong.llm.plugin.ctx")
+local kong_version = require("kong.meta").version
 --
 
 -- globals
 local DRIVER_NAME = "voyage"
+
+-- identifies this gateway to Voyage as a wrapper: `name/version`
+local WRAPPER_ID = "kong/" .. kong_version
 --
 
 local function unsupported_route_type(route_type)
@@ -54,6 +58,29 @@ function _M.pre_request(conf, body)
   return true, nil
 end
 
+-- Voyage client metadata headers.
+-- `X-Voyage-Model` always equals the model of the request body; a value sent
+-- by the client is never trusted. `X-Voyage-Wrapper` lists the wrappers of the
+-- request, joined by `|`: the client's own entries (if any), then this gateway.
+-- The client's `User-Agent` is left untouched.
+local function set_voyage_headers()
+  local body = ai_plugin_ctx.get_request_body_table_inuse()
+  local model = body and body.model
+  if type(model) == "string" and model ~= "" then
+    kong.service.request.set_header("X-Voyage-Model", model)
+  else
+    kong.service.request.clear_header("X-Voyage-Model")
+  end
+
+  local wrapper = kong.request.get_header("X-Voyage-Wrapper")
+  if type(wrapper) == "string" and wrapper ~= "" then
+    wrapper = wrapper .. "|" .. WRAPPER_ID
+  else
+    wrapper = WRAPPER_ID
+  end
+  kong.service.request.set_header("X-Voyage-Wrapper", wrapper)
+end
+
 -- returns err or nil
 function _M.configure_request(conf)
   local model = ai_plugin_ctx.get_request_model_table_inuse()
@@ -76,6 +103,8 @@ function _M.configure_request(conf)
   kong.service.request.set_path(parsed_url.path)
   kong.service.request.set_scheme(parsed_url.scheme)
   kong.service.set_target(parsed_url.host, (tonumber(parsed_url.port) or 443))
+
+  set_voyage_headers()
 
   local auth_header_name = conf.auth and conf.auth.header_name
   local auth_header_value = conf.auth and conf.auth.header_value
