@@ -1,0 +1,3 @@
+message: "**ai-proxy**: Fixed an issue where streamed responses from Anthropic never had a `finish_reason`."
+type: bugfix
+scope: Plugin

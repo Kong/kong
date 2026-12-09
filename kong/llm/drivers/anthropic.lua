@@ -443,6 +443,31 @@ local function start_to_event(event_data, model_info)
   return message, nil, metadata
 end
 
+
+-- The last chunk of a stream in the OpenAI format: an empty delta, with
+-- the reason why the model stopped.
+local function stop_to_event(stop_reason, model_info)
+  local data = {
+    choices = {
+      [1] = {
+        delta = {},
+        index = 0,
+        finish_reason = to_finish_reason(stop_reason),
+        logprobs = cjson.null,
+      },
+    },
+    id = kong
+     and kong.ctx
+     and kong.ctx.plugin
+     and kong.ctx.plugin.ai_proxy_anthropic_stream_id,
+    model = model_info.name,
+    object = "chat.completion.chunk",
+  }
+
+  return cjson.encode(data)
+end
+
+
 local function handle_stream_event(event_t, model_info, route_type)
   local event_id = event_t.event
   local event_data = cjson.decode(event_t.data)
@@ -462,10 +487,18 @@ local function handle_stream_event(event_t, model_info, route_type)
 
   elseif event_id == "message_delta" then
     -- message_delta contains and interim token count of the
-    -- last few frames / iterations
+    -- last few frames / iterations, and the reason why the model stopped
     if event_data
     and event_data.usage then
-      return nil, nil, {
+      local stop_reason = event_data.delta
+                      and event_data.delta.stop_reason
+
+      local message
+      if type(stop_reason) == "string" then
+        message = stop_to_event(stop_reason, model_info)
+      end
+
+      return message, nil, {
         prompt_tokens = nil,
         completion_tokens = event_data.usage.output_tokens,
         stop_reason = event_data.delta

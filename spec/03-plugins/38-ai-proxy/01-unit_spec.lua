@@ -2475,6 +2475,15 @@ describe(PLUGIN_NAME .. ": (unit)", function()
         }
       end
 
+      -- what Anthropic sends when the model stops
+      local function message_delta(stop_reason)
+        return {
+          type = "message_delta",
+          delta = { stop_reason = stop_reason, stop_sequence = cjson.null },
+          usage = { output_tokens = 9 },
+        }
+      end
+
       -- sends an Anthropic stream event through the driver, and returns
       -- the chunk that the client gets, along with the usage metadata
       local function to_openai_chunk(event_name, event_data)
@@ -2587,6 +2596,31 @@ describe(PLUGIN_NAME .. ": (unit)", function()
         local chunk = to_openai_chunk("content_block_delta", event)
 
         assert.is_nil(chunk.choices[1].delta.tool_calls)
+      end)
+
+      it("ends with a chunk that has the translated stop reason", function()
+        local event = message_delta("tool_use")
+
+        local chunk = to_openai_chunk("message_delta", event)
+
+        assert.equal("tool_calls", chunk.choices[1].finish_reason)
+        assert.same({}, chunk.choices[1].delta)
+      end)
+
+      it("still returns the usage that comes with the stop reason", function()
+        local event = message_delta("end_turn")
+
+        local _, metadata = to_openai_chunk("message_delta", event)
+
+        assert.equal(9, metadata.completion_tokens)
+      end)
+
+      it("sends no chunk for a message_delta without a stop reason", function()
+        local event = message_delta(cjson.null)
+
+        local chunk = to_openai_chunk("message_delta", event)
+
+        assert.is_nil(chunk)
       end)
     end)
   end)
