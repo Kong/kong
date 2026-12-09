@@ -21,14 +21,26 @@ jobs:
           LABEL: "author/community"
           BOTS: "team-gateway-bot app/dependabot"
         run: |
-          set +e
-          for id in `gh pr list -S 'draft:false' -s 'open'|awk '{print $1}'`
-          do
-            name=`gh pr view $id --json author -q '.author.login'`
-            ret=`gh api orgs/Kong/members --paginate -q '.[].login'|grep "^${name}$"`
-            if [[ -z $ret && ! "${BOTS[@]}" =~ $name ]]; then
-              gh pr edit $id --add-label "${{ env.LABEL }}"
-            else
-              gh pr edit $id --remove-label "${{ env.LABEL }}"
+          set -euo pipefail
+
+          # Stop if the token cannot list the org members or the PRs: going
+          # on with an empty member list would label every PR. 'set +e' used
+          # to hide this, so a rejected token (401) left every run green.
+          members=$(gh api orgs/Kong/members --paginate --jq '.[].login')
+          prs=$(gh pr list -S 'draft:false' -s open -L 1000 \
+            --json number,author,labels \
+            --jq '.[] | [.number, .author.login, any(.labels[]; .name == env.LABEL)] | @tsv')
+
+          # One failed edit does not stop the rest; the run fails at the end.
+          failed=0
+          while IFS=$'\t' read -r id name labeled; do
+            [[ -n $id ]] || continue
+            if grep -qxF -- "$name" <<< "$members" || [[ " $BOTS " == *" $name "* ]]; then
+              if [[ $labeled == true ]]; then
+                gh pr edit "$id" --remove-label "$LABEL" || failed=1
+              fi
+            elif [[ $labeled == false ]]; then
+              gh pr edit "$id" --add-label "$LABEL" || failed=1
             fi
-          done
+          done <<< "$prs"
+          exit "$failed"
