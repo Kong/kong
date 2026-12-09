@@ -2260,6 +2260,70 @@ describe(PLUGIN_NAME .. ": (unit)", function()
   describe("anthropic", function()
     local anthropic_driver = require("kong.llm.drivers.anthropic")
 
+    -- sends the messages of an OpenAI format chat request through the
+    -- driver, and returns the request that Anthropic gets
+    local function to_anthropic_request(messages)
+      local config = FORMATS.anthropic["llm/v1/chat"].config
+
+      local request, _, err = anthropic_driver.to_format({
+        messages = messages,
+      }, config, "llm/v1/chat")
+      assert.is_nil(err)
+
+      return request
+    end
+
+    describe("system messages", function()
+      it("are all sent, joined by a newline", function()
+        local request = to_anthropic_request({
+          { role = "system", content = "You are a mathematician." },
+          { role = "user", content = "What is 1 + 1?" },
+          { role = "system", content = "Answer in one sentence." },
+        })
+
+        assert.equal("You are a mathematician.\nAnswer in one sentence.",
+                     request.system)
+      end)
+
+      it("are sent as text blocks if one is made of content blocks", function()
+        local request = to_anthropic_request({
+          { role = "system", content = "You are a mathematician." },
+          {
+            role = "system",
+            content = {
+              {
+                type = "text",
+                text = "Answer in one sentence.",
+                cache_control = { type = "ephemeral" },
+              },
+            },
+          },
+          { role = "user", content = "What is 1 + 1?" },
+        })
+
+        assert.same({
+          { type = "text", text = "You are a mathematician." },
+          {
+            type = "text",
+            text = "Answer in one sentence.",
+            cache_control = { type = "ephemeral" },
+          },
+        }, request.system)
+      end)
+
+      it("are ignored when they have no text", function()
+        local request = to_anthropic_request({
+          { role = "system", content = "" },
+          { role = "system", content = "You are a mathematician." },
+          { role = "system", content = " \n" },
+          { role = "system", content = {} },
+          { role = "user", content = "What is 1 + 1?" },
+        })
+
+        assert.equal("You are a mathematician.", request.system)
+      end)
+    end)
+
     describe("finish_reason", function()
       local FINISH_REASONS = {
         end_turn = "stop",

@@ -7,6 +7,8 @@ local ai_shared = require("kong.llm.drivers.shared")
 local socket_url = require "socket.url"
 local buffer = require("string.buffer")
 local string_gsub = string.gsub
+local string_find = string.find
+local table_concat = table.concat
 local ai_plugin_ctx = require("kong.llm.plugin.ctx")
 --
 
@@ -76,14 +78,70 @@ local inject_tool_calls = function(tool_calls)
   return tools
 end
 
+
+-- Anthropic rejects text blocks that are empty or only made of whitespace
+local function has_text(str)
+  return type(str) == "string" and string_find(str, "%S") ~= nil
+end
+
+
+-- Anthropic takes the system prompt in one top-level "system" field, so
+-- the content of all the system messages is merged into a single value.
+-- Strings are joined with a newline, which is what Anthropic's own OpenAI
+-- compatibility layer does. As soon as one of the messages is a list of
+-- content blocks, they are all sent as a list of text blocks instead.
+local function to_claude_system(prompts, n_prompts)
+  if n_prompts <= 1 then
+    return prompts[1]
+  end
+
+  local only_strings = true
+  for _, prompt in ipairs(prompts) do
+    if type(prompt) ~= "string" then
+      only_strings = false
+      break
+    end
+  end
+
+  if only_strings then
+    return table_concat(prompts, "\n")
+  end
+
+  local blocks, n = {}, 0
+  for _, prompt in ipairs(prompts) do
+    if type(prompt) == "string" then
+      n = n + 1
+      blocks[n] = { type = "text", text = prompt }
+
+    else
+      for _, block in ipairs(prompt) do
+        n = n + 1
+        blocks[n] = block
+      end
+    end
+  end
+
+  return blocks
+end
+
+
 -- reuse the messages structure of prompt
 -- extract messages and system from kong request
 local function kong_messages_to_claude_messages(messages)
-  local msgs, system, n = {}, nil, 1
+  local msgs, n = {}, 1
+  local system_prompts, n_system_prompts = {}, 0
 
   for _, v in ipairs(messages) do
     if v.role ~= "assistant" and v.role ~= "user" and v.role ~= "tool" then
-      system = v.content
+      -- a system message without any text has nothing to add to the prompt
+      local content = v.content
+      if has_text(content)
+         or (type(content) == "table" and content[1] ~= nil)
+      then
+        n_system_prompts = n_system_prompts + 1
+        system_prompts[n_system_prompts] = content
+      end
+
     else
       if v.role == "assistant" and v.tool_calls then
         msgs[n] = {
@@ -106,7 +164,7 @@ local function kong_messages_to_claude_messages(messages)
     end
   end
 
-  return msgs, system
+  return msgs, to_claude_system(system_prompts, n_system_prompts)
 end
 
 local function to_claude_prompt(req)
