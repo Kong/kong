@@ -12,7 +12,23 @@ local ai_plugin_ctx = require("kong.llm.plugin.ctx")
 
 -- globals
 local DRIVER_NAME = "anthropic"
+
+-- the OpenAI finish_reason of each Anthropic stop_reason that has one
+-- https://docs.anthropic.com/en/api/handling-stop-reasons
+local _OPENAI_STOP_REASON_MAPPING = {
+  end_turn = "stop",
+  stop_sequence = "stop",
+  max_tokens = "length",
+  tool_use = "tool_calls",
+}
 --
+
+
+-- a stop_reason that OpenAI has no equivalent for is returned as it is
+local function to_finish_reason(stop_reason)
+  return _OPENAI_STOP_REASON_MAPPING[stop_reason] or stop_reason
+end
+
 
 local function kong_prompt_to_claude_prompt(prompt)
   return fmt("Human: %s\n\nAssistant:", prompt)
@@ -374,7 +390,7 @@ local transformers_from = {
               content = extract_text_from_content(response_table.content),
               tool_calls = extract_tools_from_content(response_table.content)
             },
-            finish_reason = response_table.stop_reason,
+            finish_reason = to_finish_reason(response_table.stop_reason),
           },
         },
         usage = usage,
@@ -401,7 +417,7 @@ local transformers_from = {
           {
             index = 0,
             text = response_table.completion,
-            finish_reason = response_table.stop_reason,
+            finish_reason = to_finish_reason(response_table.stop_reason),
           },
         },
         model = response_table.model,

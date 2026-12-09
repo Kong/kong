@@ -2256,6 +2256,73 @@ describe(PLUGIN_NAME .. ": (unit)", function()
       })
     end)
   end)
+
+  describe("anthropic", function()
+    local anthropic_driver = require("kong.llm.drivers.anthropic")
+
+    describe("finish_reason", function()
+      local FINISH_REASONS = {
+        end_turn = "stop",
+        stop_sequence = "stop",
+        max_tokens = "length",
+        tool_use = "tool_calls",
+      }
+
+      local function chat_response(stop_reason)
+        return {
+          content = {
+            { type = "text", text = "The sum of 1 + 1 is 2." },
+          },
+          model = "claude-2.1",
+          stop_reason = stop_reason,
+          usage = { input_tokens = 10, output_tokens = 12 },
+        }
+      end
+
+      local function completions_response(stop_reason)
+        return {
+          completion = "The sum of 1 + 1 is 2.",
+          model = "claude-2.1",
+          stop_reason = stop_reason,
+        }
+      end
+
+      -- sends what Anthropic answers with through the driver, and returns
+      -- the finish_reason of the OpenAI format response the client gets
+      local function finish_reason_of(anthropic_response, route_type)
+        local json = cjson.encode(anthropic_response)
+        local config = FORMATS.anthropic[route_type].config
+
+        local body, err = anthropic_driver.from_format(json, config, route_type)
+        assert.is_nil(err)
+
+        local response, err = cjson.decode(body)
+        assert.is_nil(err)
+
+        return response.choices[1].finish_reason
+      end
+
+      for stop_reason, finish_reason in pairs(FINISH_REASONS) do
+        it("translates " .. stop_reason .. " to " .. finish_reason, function()
+          local response = chat_response(stop_reason)
+
+          assert.equal(finish_reason, finish_reason_of(response, "llm/v1/chat"))
+        end)
+      end
+
+      it("keeps a stop reason that has no OpenAI equivalent", function()
+        local response = chat_response("pause_turn")
+
+        assert.equal("pause_turn", finish_reason_of(response, "llm/v1/chat"))
+      end)
+
+      it("translates the stop reason of llm/v1/completions", function()
+        local response = completions_response("max_tokens")
+
+        assert.equal("length", finish_reason_of(response, "llm/v1/completions"))
+      end)
+    end)
+  end)
 end)
 
 describe("json_array_iterator", function()
