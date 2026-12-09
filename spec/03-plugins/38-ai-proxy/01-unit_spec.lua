@@ -2450,6 +2450,145 @@ describe(PLUGIN_NAME .. ": (unit)", function()
         assert.equal("length", finish_reason_of(response, "llm/v1/completions"))
       end)
     end)
+
+    describe("stream", function()
+      -- what Anthropic sends when a tool_use content block starts
+      local function tool_use_start(block_index, id)
+        return {
+          type = "content_block_start",
+          index = block_index,
+          content_block = {
+            type = "tool_use",
+            id = id,
+            name = "check_stock",
+            input = {},
+          },
+        }
+      end
+
+      -- what Anthropic sends with a part of the input of a content block
+      local function input_json_delta(block_index, partial_json)
+        return {
+          type = "content_block_delta",
+          index = block_index,
+          delta = { type = "input_json_delta", partial_json = partial_json },
+        }
+      end
+
+      -- sends an Anthropic stream event through the driver, and returns
+      -- the chunk that the client gets, along with the usage metadata
+      local function to_openai_chunk(event_name, event_data)
+        local from_format = anthropic_driver.from_format
+        local config = FORMATS.anthropic["llm/v1/chat"].config
+        local route_type = "stream/llm/v1/chat"
+        local event = { event = event_name, data = cjson.encode(event_data) }
+
+        local chunk, err, metadata = from_format(event, config, route_type)
+        assert.is_nil(err)
+
+        return chunk and cjson.decode(chunk), metadata
+      end
+
+      -- the index of the tool call in the chunk that the client gets
+      local function tool_call_index(event_name, event_data)
+        local chunk = to_openai_chunk(event_name, event_data)
+
+        return chunk.choices[1].delta.tool_calls[1].index
+      end
+
+      before_each(function()
+        ai_shared._set_kong({
+          ctx = {
+            plugin = {},
+          },
+        })
+      end)
+
+      after_each(function()
+        ai_shared._set_kong(nil)
+      end)
+
+      it("starts a tool call when a tool_use block starts", function()
+        local event = tool_use_start(0, "toolu_1")
+
+        local chunk = to_openai_chunk("content_block_start", event)
+
+        assert.same({
+          tool_calls = {
+            {
+              index = 0,
+              id = "toolu_1",
+              type = "function",
+              ["function"] = { name = "check_stock", arguments = "" },
+            },
+          },
+        }, chunk.choices[1].delta)
+      end)
+
+      it("sends the input of a tool_use block as arguments", function()
+        to_openai_chunk("content_block_start", tool_use_start(0, "toolu_1"))
+        local event = input_json_delta(0, [[{"product_name":]])
+
+        local chunk = to_openai_chunk("content_block_delta", event)
+
+        assert.same({
+          tool_calls = {
+            {
+              index = 0,
+              ["function"] = { arguments = [[{"product_name":]] },
+            },
+          },
+        }, chunk.choices[1].delta)
+      end)
+
+      it("numbers tool calls from 0, not by content block", function()
+        local start = "content_block_start"
+
+        -- content block 0 is the text that came before the tool calls
+        local first = tool_call_index(start, tool_use_start(1, "toolu_1"))
+        local second = tool_call_index(start, tool_use_start(2, "toolu_2"))
+        local input = tool_call_index("content_block_delta",
+                                      input_json_delta(2, "{}"))
+
+        assert.same({ 0, 1, 1 }, { first, second, input })
+      end)
+
+      it("starts no tool call for a tool_use block without an index", function()
+        local event = tool_use_start(nil, "toolu_1")
+
+        local chunk = to_openai_chunk("content_block_start", event)
+
+        assert.same({ content = "" }, chunk.choices[1].delta)
+      end)
+
+      it("still sends text as content", function()
+        local chunk = to_openai_chunk("content_block_delta", {
+          type = "content_block_delta",
+          index = 0,
+          delta = { type = "text_delta", text = "Let me check." },
+        })
+
+        assert.same({ content = "Let me check." }, chunk.choices[1].delta)
+      end)
+
+      it("keeps the input of other blocks out of tool calls", function()
+        to_openai_chunk("content_block_start", {
+          type = "content_block_start",
+          index = 0,
+          content_block = {
+            type = "server_tool_use",
+            id = "srvtoolu_1",
+            name = "web_search",
+            input = {},
+          },
+        })
+        local event = input_json_delta(0, [[{"query":]])
+
+        local chunk = to_openai_chunk("content_block_delta", event)
+
+        assert.is_nil(chunk.choices[1].delta.tool_calls)
+      end)
+    end)
   end)
 end)
 

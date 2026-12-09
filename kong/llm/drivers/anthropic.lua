@@ -305,11 +305,86 @@ local transformers_to = {
   end,
 }
 
+
+-- OpenAI numbers the tool calls of a message from 0, while Anthropic numbers
+-- all of its content blocks, text included. The tool call index given to
+-- each tool_use block is kept in the plugin context, because the input of
+-- the block comes in later events, which only carry the content block index.
+local function get_tool_calls_state()
+  local ctx = kong.ctx.plugin
+
+  local state = ctx.ai_proxy_anthropic_tool_calls
+  if not state then
+    state = { count = 0, indexes = {} }
+    ctx.ai_proxy_anthropic_tool_calls = state
+  end
+
+  return state
+end
+
+
+-- The delta of an OpenAI chunk for the event that starts a tool_use block,
+-- or for an event with a part of its input. Returns nil for other events.
+local function to_tool_call_delta(event_data)
+  -- the content block index is what ties the events of a block together
+  local block_index = event_data.index
+  if not block_index then
+    return nil
+  end
+
+  local block = event_data.content_block
+  if block and block.type == "tool_use" then
+    local state = get_tool_calls_state()
+
+    local index = state.indexes[block_index]
+    if not index then
+      index = state.count
+      state.count = index + 1
+      state.indexes[block_index] = index
+    end
+
+    return {
+      tool_calls = {
+        {
+          index = index,
+          id = block.id,
+          type = "function",
+          ["function"] = {
+            name = block.name,
+            arguments = "",
+          },
+        },
+      },
+    }
+  end
+
+  local delta = event_data.delta
+  if delta and delta.type == "input_json_delta" then
+    -- only the input of a tool_use block is the arguments of a tool call
+    local index = get_tool_calls_state().indexes[block_index]
+    if index then
+      return {
+        tool_calls = {
+          {
+            index = index,
+            ["function"] = {
+              arguments = delta.partial_json,
+            },
+          },
+        },
+      }
+    end
+  end
+
+  return nil
+end
+
+
 local function delta_to_event(delta, model_info)
   local data = {
     choices = {
       [1] = {
-        delta = {
+        delta = to_tool_call_delta(delta) or {
           content = (delta.delta
                  and delta.delta.text)
                  or (delta.content_block
@@ -404,7 +479,7 @@ local function handle_stream_event(event_t, model_info, route_type)
 
   elseif event_id == "content_block_start" then
     -- content_block_start is just an empty string and indicates
-    -- that we're getting an actual answer
+    -- that we're getting an actual answer, unless it starts a tool call
     return delta_to_event(event_data, model_info)
 
   elseif event_id == "content_block_delta" then
