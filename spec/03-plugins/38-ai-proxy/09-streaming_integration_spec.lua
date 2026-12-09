@@ -1085,7 +1085,7 @@ for _, strategy in helpers.all_strategies() do
           end
         until not buffer
 
-        assert.equal(#events, 8)
+        assert.equal(#events, 9)
         assert.equal(buf:tostring(), "1 + 1 = 2")
         -- to verifiy not enable `kong.service.request.enable_buffering()`
         assert.logfile().has.no.line("/kong_buffered_http", true, 10)

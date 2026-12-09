@@ -1,0 +1,3 @@
+message: "**ai-proxy**: Fixed an issue where tool calls were missing from streamed responses from Anthropic."
+type: bugfix
+scope: Plugin

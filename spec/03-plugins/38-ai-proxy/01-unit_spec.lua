@@ -2256,6 +2256,374 @@ describe(PLUGIN_NAME .. ": (unit)", function()
       })
     end)
   end)
+
+  describe("anthropic", function()
+    local anthropic_driver = require("kong.llm.drivers.anthropic")
+
+    -- sends the messages of an OpenAI format chat request through the
+    -- driver, and returns the request that Anthropic gets
+    local function to_anthropic_request(messages)
+      local config = FORMATS.anthropic["llm/v1/chat"].config
+
+      local request, _, err = anthropic_driver.to_format({
+        messages = messages,
+      }, config, "llm/v1/chat")
+      assert.is_nil(err)
+
+      return request
+    end
+
+    describe("system messages", function()
+      it("are all sent, joined by a newline", function()
+        local request = to_anthropic_request({
+          { role = "system", content = "You are a mathematician." },
+          { role = "user", content = "What is 1 + 1?" },
+          { role = "system", content = "Answer in one sentence." },
+        })
+
+        assert.equal("You are a mathematician.\nAnswer in one sentence.",
+                     request.system)
+      end)
+
+      it("are sent as text blocks if one is made of content blocks", function()
+        local request = to_anthropic_request({
+          { role = "system", content = "You are a mathematician." },
+          {
+            role = "system",
+            content = {
+              {
+                type = "text",
+                text = "Answer in one sentence.",
+                cache_control = { type = "ephemeral" },
+              },
+            },
+          },
+          { role = "user", content = "What is 1 + 1?" },
+        })
+
+        assert.same({
+          { type = "text", text = "You are a mathematician." },
+          {
+            type = "text",
+            text = "Answer in one sentence.",
+            cache_control = { type = "ephemeral" },
+          },
+        }, request.system)
+      end)
+
+      it("are ignored when they have no text", function()
+        local request = to_anthropic_request({
+          { role = "system", content = "" },
+          { role = "system", content = "You are a mathematician." },
+          { role = "system", content = " \n" },
+          { role = "system", content = {} },
+          { role = "user", content = "What is 1 + 1?" },
+        })
+
+        assert.equal("You are a mathematician.", request.system)
+      end)
+    end)
+
+    describe("assistant messages with tool_calls", function()
+      local TOOL_USE = {
+        type = "tool_use",
+        id = "call_1",
+        name = "check_stock",
+        input = { product_name = "NewPhone" },
+      }
+
+      local NO_TEXT = {
+        ["an empty string"] = "",
+        ["only whitespace"] = " \n",
+        ["null"] = cjson.null,
+      }
+
+      -- returns what Anthropic gets as the content of an assistant message
+      -- that has the given content next to a tool call
+      local function to_anthropic_content(content)
+        local request = to_anthropic_request({
+          { role = "user", content = "Is the NewPhone in stock?" },
+          {
+            role = "assistant",
+            content = content,
+            tool_calls = {
+              {
+                id = "call_1",
+                type = "function",
+                ["function"] = {
+                  name = "check_stock",
+                  arguments = [[{"product_name":"NewPhone"}]],
+                },
+              },
+            },
+          },
+          { role = "tool", tool_call_id = "call_1", content = "true" },
+        })
+
+        return request.messages[2].content
+      end
+
+      it("keep their text, ahead of the tool_use blocks", function()
+        assert.same({
+          { type = "text", text = "Let me check." },
+          TOOL_USE,
+        }, to_anthropic_content("Let me check."))
+      end)
+
+      it("keep their text when it is made of content blocks", function()
+        local content = {
+          { type = "text", text = "Let me check." },
+        }
+
+        assert.same({
+          { type = "text", text = "Let me check." },
+          TOOL_USE,
+        }, to_anthropic_content(content))
+      end)
+
+      for description, content in pairs(NO_TEXT) do
+        it("get no text block if their content is " .. description, function()
+          assert.same({ TOOL_USE }, to_anthropic_content(content))
+        end)
+      end
+    end)
+
+    describe("finish_reason", function()
+      local FINISH_REASONS = {
+        end_turn = "stop",
+        stop_sequence = "stop",
+        max_tokens = "length",
+        tool_use = "tool_calls",
+      }
+
+      local function chat_response(stop_reason)
+        return {
+          content = {
+            { type = "text", text = "The sum of 1 + 1 is 2." },
+          },
+          model = "claude-2.1",
+          stop_reason = stop_reason,
+          usage = { input_tokens = 10, output_tokens = 12 },
+        }
+      end
+
+      local function completions_response(stop_reason)
+        return {
+          completion = "The sum of 1 + 1 is 2.",
+          model = "claude-2.1",
+          stop_reason = stop_reason,
+        }
+      end
+
+      -- sends what Anthropic answers with through the driver, and returns
+      -- the finish_reason of the OpenAI format response the client gets
+      local function finish_reason_of(anthropic_response, route_type)
+        local json = cjson.encode(anthropic_response)
+        local config = FORMATS.anthropic[route_type].config
+
+        local body, err = anthropic_driver.from_format(json, config, route_type)
+        assert.is_nil(err)
+
+        local response, err = cjson.decode(body)
+        assert.is_nil(err)
+
+        return response.choices[1].finish_reason
+      end
+
+      for stop_reason, finish_reason in pairs(FINISH_REASONS) do
+        it("translates " .. stop_reason .. " to " .. finish_reason, function()
+          local response = chat_response(stop_reason)
+
+          assert.equal(finish_reason, finish_reason_of(response, "llm/v1/chat"))
+        end)
+      end
+
+      it("keeps a stop reason that has no OpenAI equivalent", function()
+        local response = chat_response("pause_turn")
+
+        assert.equal("pause_turn", finish_reason_of(response, "llm/v1/chat"))
+      end)
+
+      it("translates the stop reason of llm/v1/completions", function()
+        local response = completions_response("max_tokens")
+
+        assert.equal("length", finish_reason_of(response, "llm/v1/completions"))
+      end)
+    end)
+
+    describe("stream", function()
+      -- what Anthropic sends when a tool_use content block starts
+      local function tool_use_start(block_index, id)
+        return {
+          type = "content_block_start",
+          index = block_index,
+          content_block = {
+            type = "tool_use",
+            id = id,
+            name = "check_stock",
+            input = {},
+          },
+        }
+      end
+
+      -- what Anthropic sends with a part of the input of a content block
+      local function input_json_delta(block_index, partial_json)
+        return {
+          type = "content_block_delta",
+          index = block_index,
+          delta = { type = "input_json_delta", partial_json = partial_json },
+        }
+      end
+
+      -- what Anthropic sends when the model stops
+      local function message_delta(stop_reason)
+        return {
+          type = "message_delta",
+          delta = { stop_reason = stop_reason, stop_sequence = cjson.null },
+          usage = { output_tokens = 9 },
+        }
+      end
+
+      -- sends an Anthropic stream event through the driver, and returns
+      -- the chunk that the client gets, along with the usage metadata
+      local function to_openai_chunk(event_name, event_data)
+        local from_format = anthropic_driver.from_format
+        local config = FORMATS.anthropic["llm/v1/chat"].config
+        local route_type = "stream/llm/v1/chat"
+        local event = { event = event_name, data = cjson.encode(event_data) }
+
+        local chunk, err, metadata = from_format(event, config, route_type)
+        assert.is_nil(err)
+
+        return chunk and cjson.decode(chunk), metadata
+      end
+
+      -- the index of the tool call in the chunk that the client gets
+      local function tool_call_index(event_name, event_data)
+        local chunk = to_openai_chunk(event_name, event_data)
+
+        return chunk.choices[1].delta.tool_calls[1].index
+      end
+
+      before_each(function()
+        ai_shared._set_kong({
+          ctx = {
+            plugin = {},
+          },
+        })
+      end)
+
+      after_each(function()
+        ai_shared._set_kong(nil)
+      end)
+
+      it("starts a tool call when a tool_use block starts", function()
+        local event = tool_use_start(0, "toolu_1")
+
+        local chunk = to_openai_chunk("content_block_start", event)
+
+        assert.same({
+          tool_calls = {
+            {
+              index = 0,
+              id = "toolu_1",
+              type = "function",
+              ["function"] = { name = "check_stock", arguments = "" },
+            },
+          },
+        }, chunk.choices[1].delta)
+      end)
+
+      it("sends the input of a tool_use block as arguments", function()
+        to_openai_chunk("content_block_start", tool_use_start(0, "toolu_1"))
+        local event = input_json_delta(0, [[{"product_name":]])
+
+        local chunk = to_openai_chunk("content_block_delta", event)
+
+        assert.same({
+          tool_calls = {
+            {
+              index = 0,
+              ["function"] = { arguments = [[{"product_name":]] },
+            },
+          },
+        }, chunk.choices[1].delta)
+      end)
+
+      it("numbers tool calls from 0, not by content block", function()
+        local start = "content_block_start"
+
+        -- content block 0 is the text that came before the tool calls
+        local first = tool_call_index(start, tool_use_start(1, "toolu_1"))
+        local second = tool_call_index(start, tool_use_start(2, "toolu_2"))
+        local input = tool_call_index("content_block_delta",
+                                      input_json_delta(2, "{}"))
+
+        assert.same({ 0, 1, 1 }, { first, second, input })
+      end)
+
+      it("starts no tool call for a tool_use block without an index", function()
+        local event = tool_use_start(nil, "toolu_1")
+
+        local chunk = to_openai_chunk("content_block_start", event)
+
+        assert.same({ content = "" }, chunk.choices[1].delta)
+      end)
+
+      it("still sends text as content", function()
+        local chunk = to_openai_chunk("content_block_delta", {
+          type = "content_block_delta",
+          index = 0,
+          delta = { type = "text_delta", text = "Let me check." },
+        })
+
+        assert.same({ content = "Let me check." }, chunk.choices[1].delta)
+      end)
+
+      it("keeps the input of other blocks out of tool calls", function()
+        to_openai_chunk("content_block_start", {
+          type = "content_block_start",
+          index = 0,
+          content_block = {
+            type = "server_tool_use",
+            id = "srvtoolu_1",
+            name = "web_search",
+            input = {},
+          },
+        })
+        local event = input_json_delta(0, [[{"query":]])
+
+        local chunk = to_openai_chunk("content_block_delta", event)
+
+        assert.is_nil(chunk.choices[1].delta.tool_calls)
+      end)
+
+      it("ends with a chunk that has the translated stop reason", function()
+        local event = message_delta("tool_use")
+
+        local chunk = to_openai_chunk("message_delta", event)
+
+        assert.equal("tool_calls", chunk.choices[1].finish_reason)
+        assert.same({}, chunk.choices[1].delta)
+      end)
+
+      it("still returns the usage that comes with the stop reason", function()
+        local event = message_delta("end_turn")
+
+        local _, metadata = to_openai_chunk("message_delta", event)
+
+        assert.equal(9, metadata.completion_tokens)
+      end)
+
+      it("sends no chunk for a message_delta without a stop reason", function()
+        local event = message_delta(cjson.null)
+
+        local chunk = to_openai_chunk("message_delta", event)
+
+        assert.is_nil(chunk)
+      end)
+    end)
+  end)
 end)
 
 describe("json_array_iterator", function()

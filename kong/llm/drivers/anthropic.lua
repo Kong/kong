@@ -7,12 +7,30 @@ local ai_shared = require("kong.llm.drivers.shared")
 local socket_url = require "socket.url"
 local buffer = require("string.buffer")
 local string_gsub = string.gsub
+local string_find = string.find
+local table_concat = table.concat
 local ai_plugin_ctx = require("kong.llm.plugin.ctx")
 --
 
 -- globals
 local DRIVER_NAME = "anthropic"
+
+-- the OpenAI finish_reason of each Anthropic stop_reason that has one
+-- https://docs.anthropic.com/en/api/handling-stop-reasons
+local _OPENAI_STOP_REASON_MAPPING = {
+  end_turn = "stop",
+  stop_sequence = "stop",
+  max_tokens = "length",
+  tool_use = "tool_calls",
+}
 --
+
+
+-- a stop_reason that OpenAI has no equivalent for is returned as it is
+local function to_finish_reason(stop_reason)
+  return _OPENAI_STOP_REASON_MAPPING[stop_reason] or stop_reason
+end
+
 
 local function kong_prompt_to_claude_prompt(prompt)
   return fmt("Human: %s\n\nAssistant:", prompt)
@@ -60,19 +78,111 @@ local inject_tool_calls = function(tool_calls)
   return tools
 end
 
+
+-- Anthropic rejects text blocks that are empty or only made of whitespace
+local function has_text(str)
+  return type(str) == "string" and string_find(str, "%S") ~= nil
+end
+
+
+-- Anthropic takes the system prompt in one top-level "system" field, so
+-- the content of all the system messages is merged into a single value.
+-- Strings are joined with a newline, which is what Anthropic's own OpenAI
+-- compatibility layer does. As soon as one of the messages is a list of
+-- content blocks, they are all sent as a list of text blocks instead.
+local function to_claude_system(prompts, n_prompts)
+  if n_prompts <= 1 then
+    return prompts[1]
+  end
+
+  local only_strings = true
+  for _, prompt in ipairs(prompts) do
+    if type(prompt) ~= "string" then
+      only_strings = false
+      break
+    end
+  end
+
+  if only_strings then
+    return table_concat(prompts, "\n")
+  end
+
+  local blocks, n = {}, 0
+  for _, prompt in ipairs(prompts) do
+    if type(prompt) == "string" then
+      n = n + 1
+      blocks[n] = { type = "text", text = prompt }
+
+    else
+      for _, block in ipairs(prompt) do
+        n = n + 1
+        blocks[n] = block
+      end
+    end
+  end
+
+  return blocks
+end
+
+
+-- The content of an assistant message that has tool calls: the text that
+-- came with them, if any, as text blocks ahead of the tool_use blocks.
+local function to_claude_assistant_content(content, tool_calls)
+  local blocks, n = {}, 0
+
+  if has_text(content) then
+    n = n + 1
+    blocks[n] = { type = "text", text = content }
+
+  elseif type(content) == "table" then
+    for _, part in ipairs(content) do
+      if type(part) == "table" and part.type == "text"
+         and has_text(part.text)
+      then
+        n = n + 1
+        blocks[n] = part
+      end
+    end
+  end
+
+  local tools = inject_tool_calls(tool_calls)
+  if tools then
+    for _, tool in ipairs(tools) do
+      n = n + 1
+      blocks[n] = tool
+    end
+  end
+
+  if n == 0 then
+    return nil
+  end
+
+  return blocks
+end
+
+
 -- reuse the messages structure of prompt
 -- extract messages and system from kong request
 local function kong_messages_to_claude_messages(messages)
-  local msgs, system, n = {}, nil, 1
+  local msgs, n = {}, 1
+  local system_prompts, n_system_prompts = {}, 0
 
   for _, v in ipairs(messages) do
     if v.role ~= "assistant" and v.role ~= "user" and v.role ~= "tool" then
-      system = v.content
+      -- a system message without any text has nothing to add to the prompt
+      local content = v.content
+      if has_text(content)
+         or (type(content) == "table" and content[1] ~= nil)
+      then
+        n_system_prompts = n_system_prompts + 1
+        system_prompts[n_system_prompts] = content
+      end
+
     else
       if v.role == "assistant" and v.tool_calls then
         msgs[n] = {
           role = v.role,
-          content = inject_tool_calls(v.tool_calls),
+          content = to_claude_assistant_content(v.content, v.tool_calls),
         }
       elseif v.role == "tool" then
         msgs[n] = {
@@ -90,7 +200,7 @@ local function kong_messages_to_claude_messages(messages)
     end
   end
 
-  return msgs, system
+  return msgs, to_claude_system(system_prompts, n_system_prompts)
 end
 
 local function to_claude_prompt(req)
@@ -195,11 +305,86 @@ local transformers_to = {
   end,
 }
 
+
+-- OpenAI numbers the tool calls of a message from 0, while Anthropic numbers
+-- all of its content blocks, text included. The tool call index given to
+-- each tool_use block is kept in the plugin context, because the input of
+-- the block comes in later events, which only carry the content block index.
+local function get_tool_calls_state()
+  local ctx = kong.ctx.plugin
+
+  local state = ctx.ai_proxy_anthropic_tool_calls
+  if not state then
+    state = { count = 0, indexes = {} }
+    ctx.ai_proxy_anthropic_tool_calls = state
+  end
+
+  return state
+end
+
+
+-- The delta of an OpenAI chunk for the event that starts a tool_use block,
+-- or for an event with a part of its input. Returns nil for other events.
+local function to_tool_call_delta(event_data)
+  -- the content block index is what ties the events of a block together
+  local block_index = event_data.index
+  if not block_index then
+    return nil
+  end
+
+  local block = event_data.content_block
+  if block and block.type == "tool_use" then
+    local state = get_tool_calls_state()
+
+    local index = state.indexes[block_index]
+    if not index then
+      index = state.count
+      state.count = index + 1
+      state.indexes[block_index] = index
+    end
+
+    return {
+      tool_calls = {
+        {
+          index = index,
+          id = block.id,
+          type = "function",
+          ["function"] = {
+            name = block.name,
+            arguments = "",
+          },
+        },
+      },
+    }
+  end
+
+  local delta = event_data.delta
+  if delta and delta.type == "input_json_delta" then
+    -- only the input of a tool_use block is the arguments of a tool call
+    local index = get_tool_calls_state().indexes[block_index]
+    if index then
+      return {
+        tool_calls = {
+          {
+            index = index,
+            ["function"] = {
+              arguments = delta.partial_json,
+            },
+          },
+        },
+      }
+    end
+  end
+
+  return nil
+end
+
+
 local function delta_to_event(delta, model_info)
   local data = {
     choices = {
       [1] = {
-        delta = {
+        delta = to_tool_call_delta(delta) or {
           content = (delta.delta
                  and delta.delta.text)
                  or (delta.content_block
@@ -258,6 +443,31 @@ local function start_to_event(event_data, model_info)
   return message, nil, metadata
 end
 
+
+-- The last chunk of a stream in the OpenAI format: an empty delta, with
+-- the reason why the model stopped.
+local function stop_to_event(stop_reason, model_info)
+  local data = {
+    choices = {
+      [1] = {
+        delta = {},
+        index = 0,
+        finish_reason = to_finish_reason(stop_reason),
+        logprobs = cjson.null,
+      },
+    },
+    id = kong
+     and kong.ctx
+     and kong.ctx.plugin
+     and kong.ctx.plugin.ai_proxy_anthropic_stream_id,
+    model = model_info.name,
+    object = "chat.completion.chunk",
+  }
+
+  return cjson.encode(data)
+end
+
+
 local function handle_stream_event(event_t, model_info, route_type)
   local event_id = event_t.event
   local event_data = cjson.decode(event_t.data)
@@ -277,10 +487,18 @@ local function handle_stream_event(event_t, model_info, route_type)
 
   elseif event_id == "message_delta" then
     -- message_delta contains and interim token count of the
-    -- last few frames / iterations
+    -- last few frames / iterations, and the reason why the model stopped
     if event_data
     and event_data.usage then
-      return nil, nil, {
+      local stop_reason = event_data.delta
+                      and event_data.delta.stop_reason
+
+      local message
+      if type(stop_reason) == "string" then
+        message = stop_to_event(stop_reason, model_info)
+      end
+
+      return message, nil, {
         prompt_tokens = nil,
         completion_tokens = event_data.usage.output_tokens,
         stop_reason = event_data.delta
@@ -294,7 +512,7 @@ local function handle_stream_event(event_t, model_info, route_type)
 
   elseif event_id == "content_block_start" then
     -- content_block_start is just an empty string and indicates
-    -- that we're getting an actual answer
+    -- that we're getting an actual answer, unless it starts a tool call
     return delta_to_event(event_data, model_info)
 
   elseif event_id == "content_block_delta" then
@@ -374,7 +592,7 @@ local transformers_from = {
               content = extract_text_from_content(response_table.content),
               tool_calls = extract_tools_from_content(response_table.content)
             },
-            finish_reason = response_table.stop_reason,
+            finish_reason = to_finish_reason(response_table.stop_reason),
           },
         },
         usage = usage,
@@ -401,7 +619,7 @@ local transformers_from = {
           {
             index = 0,
             text = response_table.completion,
-            finish_reason = response_table.stop_reason,
+            finish_reason = to_finish_reason(response_table.stop_reason),
           },
         },
         model = response_table.model,
