@@ -2324,6 +2324,70 @@ describe(PLUGIN_NAME .. ": (unit)", function()
       end)
     end)
 
+    describe("assistant messages with tool_calls", function()
+      local TOOL_USE = {
+        type = "tool_use",
+        id = "call_1",
+        name = "check_stock",
+        input = { product_name = "NewPhone" },
+      }
+
+      local NO_TEXT = {
+        ["an empty string"] = "",
+        ["only whitespace"] = " \n",
+        ["null"] = cjson.null,
+      }
+
+      -- returns what Anthropic gets as the content of an assistant message
+      -- that has the given content next to a tool call
+      local function to_anthropic_content(content)
+        local request = to_anthropic_request({
+          { role = "user", content = "Is the NewPhone in stock?" },
+          {
+            role = "assistant",
+            content = content,
+            tool_calls = {
+              {
+                id = "call_1",
+                type = "function",
+                ["function"] = {
+                  name = "check_stock",
+                  arguments = [[{"product_name":"NewPhone"}]],
+                },
+              },
+            },
+          },
+          { role = "tool", tool_call_id = "call_1", content = "true" },
+        })
+
+        return request.messages[2].content
+      end
+
+      it("keep their text, ahead of the tool_use blocks", function()
+        assert.same({
+          { type = "text", text = "Let me check." },
+          TOOL_USE,
+        }, to_anthropic_content("Let me check."))
+      end)
+
+      it("keep their text when it is made of content blocks", function()
+        local content = {
+          { type = "text", text = "Let me check." },
+        }
+
+        assert.same({
+          { type = "text", text = "Let me check." },
+          TOOL_USE,
+        }, to_anthropic_content(content))
+      end)
+
+      for description, content in pairs(NO_TEXT) do
+        it("get no text block if their content is " .. description, function()
+          assert.same({ TOOL_USE }, to_anthropic_content(content))
+        end)
+      end
+    end)
+
     describe("finish_reason", function()
       local FINISH_REASONS = {
         end_turn = "stop",

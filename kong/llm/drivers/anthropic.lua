@@ -125,6 +125,42 @@ local function to_claude_system(prompts, n_prompts)
 end
 
 
+-- The content of an assistant message that has tool calls: the text that
+-- came with them, if any, as text blocks ahead of the tool_use blocks.
+local function to_claude_assistant_content(content, tool_calls)
+  local blocks, n = {}, 0
+
+  if has_text(content) then
+    n = n + 1
+    blocks[n] = { type = "text", text = content }
+
+  elseif type(content) == "table" then
+    for _, part in ipairs(content) do
+      if type(part) == "table" and part.type == "text"
+         and has_text(part.text)
+      then
+        n = n + 1
+        blocks[n] = part
+      end
+    end
+  end
+
+  local tools = inject_tool_calls(tool_calls)
+  if tools then
+    for _, tool in ipairs(tools) do
+      n = n + 1
+      blocks[n] = tool
+    end
+  end
+
+  if n == 0 then
+    return nil
+  end
+
+  return blocks
+end
+
+
 -- reuse the messages structure of prompt
 -- extract messages and system from kong request
 local function kong_messages_to_claude_messages(messages)
@@ -146,7 +182,7 @@ local function kong_messages_to_claude_messages(messages)
       if v.role == "assistant" and v.tool_calls then
         msgs[n] = {
           role = v.role,
-          content = inject_tool_calls(v.tool_calls),
+          content = to_claude_assistant_content(v.content, v.tool_calls),
         }
       elseif v.role == "tool" then
         msgs[n] = {
