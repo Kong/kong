@@ -14,7 +14,7 @@ local _EXPECTED_CHAT_STATS = {
     plugin_id = '6e7c40f6-ce96-48e4-a366-d109c169e444',
     provider_name = 'openai',
     request_model = 'gpt-3.5-turbo',
-    response_model = 'gpt-3.5-turbo',
+    response_model = 'gpt-4-0613',
     llm_latency = 1
   },
   usage = {
