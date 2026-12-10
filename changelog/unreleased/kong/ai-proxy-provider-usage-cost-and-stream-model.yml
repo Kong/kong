@@ -1,0 +1,4 @@
+message: |
+  **ai-proxy**: Added support for provider-reported `usage.cost` (non-streaming and streaming) and streaming `response_model` / `usage` token extraction in analytics.
+type: "feature"
+scope: "Plugin"

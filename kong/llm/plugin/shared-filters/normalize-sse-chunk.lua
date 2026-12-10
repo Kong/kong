@@ -19,7 +19,17 @@ local _M = {
   DESCRIPTION = "transform the SSE chunk based on provider",
 }
 
+local FILTER_OUTPUT_SCHEMA = {
+  response_model = "string",
+  provider_usage_cost = "number",
+}
+
 local get_global_ctx, set_global_ctx = ai_plugin_ctx.get_global_accessors(_M.NAME)
+local get_ctx, set_ctx = ai_plugin_ctx.get_namespaced_accesors(_M.NAME, FILTER_OUTPUT_SCHEMA)
+
+local function is_valid_cost(v)
+  return type(v) == "number" and v >= 0 and v == v and v ~= math.huge
+end
 
 -- get the token text from an event frame
 local function get_token_text(event_t)
@@ -98,7 +108,26 @@ local function handle_streaming_frame(conf, chunk, finished)
       -- append the "choice" to the buffer, for logging later. this actually works!
       local event_t, err = cjson.decode(formatted)
 
-      if not err then
+      if not err and type(event_t) == "table" then
+        if type(event_t.model) == "string" and event_t.model ~= "" then
+          set_ctx("response_model", event_t.model)
+        end
+
+        if type(event_t.usage) == "table" then
+          if conf.logging and conf.logging.log_statistics and not metadata then
+            if type(event_t.usage.prompt_tokens) == "number" then
+              ai_plugin_o11y.metrics_set("llm_prompt_tokens_count", event_t.usage.prompt_tokens)
+            end
+            if type(event_t.usage.completion_tokens) == "number" then
+              ai_plugin_o11y.metrics_set("llm_completion_tokens_count", event_t.usage.completion_tokens)
+            end
+          end
+
+          if is_valid_cost(event_t.usage.cost) then
+            set_ctx("provider_usage_cost", event_t.usage.cost)
+          end
+        end
+
         if event_t.choices and #event_t.choices > 0 then
           finish_reason = event_t.choices[1].finish_reason
         end
@@ -156,7 +185,10 @@ local function handle_streaming_frame(conf, chunk, finished)
     end
 
     -- populate cost
-    if conf.model.options and conf.model.options.input_cost and conf.model.options.output_cost then
+    local provider_usage_cost = get_ctx("provider_usage_cost")
+    if provider_usage_cost then
+      ai_plugin_o11y.metrics_set("llm_usage_cost", provider_usage_cost)
+    elseif conf.model.options and conf.model.options.input_cost and conf.model.options.output_cost then
       local cost = (prompt_tokens_count * conf.model.options.input_cost +
                     completion_tokens_count * conf.model.options.output_cost) / 1000000 -- 1 million
       ai_plugin_o11y.metrics_set("llm_usage_cost", cost)
@@ -176,7 +208,7 @@ local function handle_streaming_frame(conf, chunk, finished)
           },
         }
       },
-      model = nil, -- TODO: populate this
+      model = get_ctx("response_model"),
       object = "chat.completion",
       response = (conf.logging or EMPTY).log_payloads and response,
       usage = {
