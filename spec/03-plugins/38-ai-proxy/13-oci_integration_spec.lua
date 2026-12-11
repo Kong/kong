@@ -7,6 +7,8 @@ local MOCK_PORT = helpers.get_available_port()
 
 local KEY_FILE = "spec/fixtures/ai-proxy/oci/signing_key.pem"
 local COMPARTMENT = "ocid1.compartment.oc1..aaaaexample"
+local PROJECT = "ocid1.generativeaiproject.oc1..aaaaexample"
+local DEDICATED_ENDPOINT = "ocid1.generativeaiendpoint.oc1.us-chicago-1.aaaaexample"
 local KEY_ID = "ocid1.tenancy.oc1..aaaatenancy/ocid1.user.oc1..aaaauser/aa:bb:cc:dd"
 
 for _, strategy in helpers.all_strategies() do
@@ -30,7 +32,7 @@ for _, strategy in helpers.all_strategies() do
 
           default_type 'application/json';
 
-          location = "/openai/v1/chat/completions" {
+          location / {
             content_by_lua_block {
               local pl_file = require "pl.file"
               local json = require("cjson.safe")
@@ -71,7 +73,54 @@ for _, strategy in helpers.all_strategies() do
                 return key:verify(ngx.decode_base64(signature), signing_string, "sha256")
               end
 
-              if authorization == "Bearer oci-genai-api-key" or signed() then
+              local uri = ngx.var.uri
+
+              if not (authorization == "Bearer oci-genai-api-key" or signed()) then
+                ngx.status = 401
+                ngx.print(pl_file.read("spec/fixtures/ai-proxy/openai/llm-v1-chat/responses/unauthorized.json"))
+
+              elseif uri == "/20231130/actions/chat" then
+                -- OCI's native chat API: the Cohere models and the endpoints of a Dedicated AI Cluster
+                local body = json.decode(raw) or {}
+                local serving, chat = body.servingMode or {}, body.chatRequest or {}
+
+                if body.compartmentId ~= "]]..COMPARTMENT..[[" then
+                  ngx.status = 400
+                  ngx.print('{"code":"400","message":"no compartment"}')
+
+                elseif serving.servingType == "ON_DEMAND" and serving.modelId == "cohere.command-a-03-2025"
+                       and chat.apiFormat == "COHERE" and chat.message == "What is 1 + 1?" then
+                  ngx.status = 200
+                  ngx.print(pl_file.read("spec/fixtures/ai-proxy/oci/llm-v1-chat/responses/good_cohere.json"))
+
+                elseif serving.servingType == "DEDICATED" and serving.endpointId == "]]..DEDICATED_ENDPOINT..[["
+                       and chat.apiFormat == "GENERIC" and chat.messages[2].role == "USER"
+                       and chat.messages[2].content[1].text == "What is 1 + 1?" then
+                  ngx.status = 200
+                  ngx.print(pl_file.read("spec/fixtures/ai-proxy/oci/llm-v1-chat/responses/good_generic.json"))
+
+                else
+                  ngx.status = 400
+                  ngx.print('{"code":"400","message":"not the request that was expected: ' .. ngx.escape_uri(raw) .. '"}')
+                end
+
+              elseif uri == "/openai/v1/responses" then
+                -- the Responses API reads the compartment in a header of its own
+                if headers["opc-compartment-id"] ~= "]]..COMPARTMENT..[[" or headers["openai-project"] ~= "]]..PROJECT..[[" then
+                  ngx.status = 400
+                  ngx.print('{"code":"400","message":"Compartment ID must be provided."}')
+                else
+                  ngx.status = 200
+                  ngx.print('{"id":"resp_1","object":"response","status":"completed","model":"' ..
+                            (json.decode(raw) or {}).model .. '","output":[{"type":"message","role":"assistant",' ..
+                            '"content":[{"type":"output_text","text":"The sum of 1 + 1 is 2."}]}]}')
+                end
+
+              elseif uri ~= "/openai/v1/chat/completions" then
+                ngx.status = 404
+                ngx.print('{"code":"404","message":"no such operation"}')
+
+              else
                 local body, err = json.decode(raw)
 
                 if err or (body.messages == ngx.null) then
@@ -86,9 +135,6 @@ for _, strategy in helpers.all_strategies() do
                   ngx.header["X-OCI-Model"] = body.model
                   ngx.print(pl_file.read("spec/fixtures/ai-proxy/openai/llm-v1-chat/responses/good.json"))
                 end
-              else
-                ngx.status = 401
-                ngx.print(pl_file.read("spec/fixtures/ai-proxy/openai/llm-v1-chat/responses/unauthorized.json"))
               end
             }
           }
@@ -104,7 +150,9 @@ for _, strategy in helpers.all_strategies() do
 
       local upstream_url = "http://"..helpers.mock_upstream_host..":"..MOCK_PORT.."/openai/v1/chat/completions"
 
-      local function route(path, auth, oci_options)
+      local mock_url = "http://"..helpers.mock_upstream_host..":"..MOCK_PORT
+
+      local function route(path, auth, oci_options, model_name, route_type, url)
         local r = assert(bp.routes:insert {
           service = empty_service,
           protocols = { "http" },
@@ -115,15 +163,15 @@ for _, strategy in helpers.all_strategies() do
           name = PLUGIN_NAME,
           route = { id = r.id },
           config = {
-            route_type = "llm/v1/chat",
+            route_type = route_type or "llm/v1/chat",
             auth = auth,
             model = {
-              name = "meta.llama-3.3-70b-instruct",
+              name = model_name or "meta.llama-3.3-70b-instruct",
               provider = "oci",
               options = {
                 max_tokens = 256,
                 temperature = 1.0,
-                upstream_url = upstream_url,
+                upstream_url = url or upstream_url,
                 oci = oci_options,
               },
             },
@@ -183,6 +231,18 @@ for _, strategy in helpers.all_strategies() do
         oci_fingerprint = "aa:bb:cc:dd",
         oci_private_key_file = "/nonexistent/key.pem",
       }, { compartment_id = COMPARTMENT })
+
+      -- 200 chat good, a Cohere model: OCI's native chat API, in its COHERE format
+      route("/oci/llm/v1/chat/cohere", api_key_identity, { compartment_id = COMPARTMENT },
+            "cohere.command-a-03-2025", nil, mock_url .. "/20231130/actions/chat")
+
+      -- 200 chat good, the endpoint of a Dedicated AI Cluster: OCI's native chat API, in its GENERIC format
+      route("/oci/llm/v1/chat/dedicated", api_key_identity, { compartment_id = COMPARTMENT },
+            DEDICATED_ENDPOINT, nil, mock_url .. "/20231130/actions/chat")
+
+      -- 200 the Responses API, as the client sent it
+      route("/oci/openai/v1/responses", api_key_identity, { compartment_id = COMPARTMENT, project_id = PROJECT },
+            "openai.gpt-4.1-mini", "preserve", mock_url .. "/openai/v1/responses")
 
       -- start kong
       assert(helpers.start_kong({
@@ -248,6 +308,42 @@ for _, strategy in helpers.all_strategies() do
       it("the client's query string is not sent: the signature is of the request OCI receives", function()
         local r = chat("/oci/llm/v1/chat/signed?x=1&y=2")
         assert.res_status(200 , r)
+      end)
+
+      for _, path in ipairs({ "cohere", "dedicated" }) do
+        it("good request by OCI's native chat API: " .. path, function()
+          local r = chat("/oci/llm/v1/chat/" .. path)
+
+          local body = assert.res_status(200 , r)
+          local json = cjson.decode(body)
+
+          -- the answer is in OpenAI's format
+          assert.equals("chat.completion", json.object)
+          assert.is_table(json.choices)
+          assert.same({
+            content = "The sum of 1 + 1 is 2.",
+            role = "assistant",
+          }, json.choices[1].message)
+          assert.equals("stop", json.choices[1].finish_reason)
+          assert.same({ prompt_tokens = 25, completion_tokens = 12, total_tokens = 37 }, json.usage)
+        end)
+      end
+
+      it("the Responses API is reached as the client asked for it (preserve)", function()
+        local r = client:post("/oci/openai/v1/responses", {
+          headers = {
+            ["content-type"] = "application/json",
+            ["accept"] = "application/json",
+          },
+          body = cjson.encode({ model = "openai.gpt-4.1-mini", input = "What is 1 + 1?" }),
+        })
+
+        local body = assert.res_status(200 , r)
+        local json = cjson.decode(body)
+
+        assert.equals("response", json.object)
+        assert.equals("openai.gpt-4.1-mini", json.model)
+        assert.equals("The sum of 1 + 1 is 2.", json.output[1].content[1].text)
       end)
 
       it("a signature by an identity OCI does not know is unauthorized", function()

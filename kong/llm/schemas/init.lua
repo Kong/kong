@@ -51,6 +51,26 @@ local oci_options_schema = {
         description = "If using the OCI provider with an OCI identity (`auth.oci_auth_type`), the OCID of the " ..
                       "compartment the model is used in. Overrides the `OCI_COMPARTMENT_ID` environment variable.",
         required = false }},
+    { transport = {
+        type = "string",
+        description = "If using the OCI provider, how OCI serves the model: `openai` is its OpenAI-compatible " ..
+                      "endpoint, and `native` is its own chat API, which serves the Cohere models and the endpoints " ..
+                      "of a Dedicated AI Cluster. By default (`auto`) the model's name tells: `cohere.*` and " ..
+                      "`ocid1.generativeaiendpoint...` are `native`.",
+        required = false,
+        one_of = { "auto", "openai", "native" }}},
+    { api_format = {
+        type = "string",
+        description = "If using the OCI provider with the `native` transport, the format of the chat request: " ..
+                      "`cohere` for a Cohere model, `generic` for any other. By default the model's name tells; " ..
+                      "set it for a Cohere model behind the endpoint of a Dedicated AI Cluster.",
+        required = false,
+        one_of = { "generic", "cohere" }}},
+    { project_id = {
+        type = "string",
+        description = "If using the OCI provider with an OCI identity, the OCID of the OCI Generative AI project, " ..
+                      "which the Responses API needs for some models.",
+        required = false }},
   },
 }
 
@@ -336,8 +356,8 @@ return {
     { conditional =  { if_field = "model.provider",
                           if_match = { eq = "oci" },
                           then_field = "route_type",
-                          then_match = { eq = "llm/v1/chat" },
-                          then_err = "the oci provider only supports the llm/v1/chat route_type" }},
+                          then_match = { one_of = { "llm/v1/chat", "preserve" } },
+                          then_err = "the oci provider only supports the llm/v1/chat and preserve route_types" }},
     { mutually_required = { "auth.header_name", "auth.header_value" }, },
     { mutually_required = { "auth.param_name", "auth.param_value", "auth.param_location" }, },
 
