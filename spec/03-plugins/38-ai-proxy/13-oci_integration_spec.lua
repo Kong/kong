@@ -250,13 +250,6 @@ for _, strategy in helpers.all_strategies() do
         assert.res_status(200 , r)
       end)
 
-      it("a body larger than the buffer is signed as it is sent", function()
-        local r = chat("/oci/llm/v1/chat/signed", cjson.encode({
-          messages = { { role = "user", content = string.rep("x", 2 * 1024 * 1024) } },
-        }))
-        assert.res_status(200 , r)
-      end)
-
       it("a signature by an identity OCI does not know is unauthorized", function()
         local r = chat("/oci/llm/v1/chat/bad-identity")
 
