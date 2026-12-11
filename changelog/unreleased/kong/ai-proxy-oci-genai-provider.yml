@@ -1,0 +1,7 @@
+message: |
+  **ai-proxy**: Added a new LLM driver, `oci`, for Oracle Cloud Infrastructure (OCI) Generative AI,
+  by its OpenAI-compatible endpoint. Requests are signed by an OCI identity (a user's API signing key,
+  a session's security token, or the pod's service account on OKE with workload identity) or carry an
+  OCI Generative AI API key.
+type: feature
+scope: Plugin
