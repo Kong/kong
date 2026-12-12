@@ -349,7 +349,7 @@ return {
                           then_match = { eq = false },
                           then_err = "bedrock and gemini only support auth.allow_override = false" }},
     { conditional =  { if_field = "auth.oci_auth_type",
-                          if_match = { one_of = { "api_key", "security_token", "oke_workload_identity" } },
+                          if_match = { required = true, one_of = { "api_key", "security_token", "oke_workload_identity" } },
                           then_field = "auth.allow_override",
                           then_match = { eq = false },
                           then_err = "an OCI identity only supports auth.allow_override = false" }},
