@@ -67,6 +67,8 @@ local AWS = require("resty.aws")
 local AWS_REGION do
   AWS_REGION = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
 end
+
+local OCI = require("kong.llm.auth.oci")  -- reads environment variables whilst available
 ----
 
 _M._CONST = {
@@ -101,6 +103,7 @@ _M.upstream_url_format = {
   bedrock       = "https://bedrock-runtime.%s.amazonaws.com",
   mistral       = "https://api.mistral.ai:443",
   huggingface   = "https://api-inference.huggingface.co/models/%s",
+  oci           = "https://inference.generativeai.%s.oci.oraclecloud.com",
 }
 
 _M.operation_map = {
@@ -177,6 +180,12 @@ _M.operation_map = {
       method = "POST",
     },
   },
+  oci = {
+    ["llm/v1/chat"] = {
+      path = "/openai/v1/chat/completions",
+      method = "POST",
+    },
+  },
 }
 
 _M.clear_response_headers = {
@@ -196,6 +205,9 @@ _M.clear_response_headers = {
     "Set-Cookie",
   },
   bedrock = {
+    "Set-Cookie",
+  },
+  oci = {
     "Set-Cookie",
   },
 }
@@ -266,6 +278,65 @@ local function handle_stream_event(event_table, model_info, route_type)
 end
 
 ---
+-- The OCI identity (kong.llm.auth.oci) that signs the requests of a plugin.
+--
+-- The plugin's configuration is not the same table from one request to the
+-- next, so the identity (its key, its token) is held here by what it is made
+-- of: a key is parsed once, and a token is kept until it is refreshed.
+--
+local oci_identities = {}
+
+-- @param {table} this_cache self - stores all the SDK instances
+-- @param {table} plugin_config the configuration to cache against and also provide identity settings with
+-- @return {table|nil} the identity ({ interface, error }), or nil when the request carries an API key instead
+local function oci_cloud_identity(this_cache, plugin_config)
+  local auth = plugin_config.auth or {}
+  local auth_type = auth.oci_auth_type or OCI.ENV.auth_type
+
+  -- no OCI identity: the request carries an OCI Generative AI API key (auth.header_value)
+  if not auth_type then
+    return nil
+  end
+
+  local identity_key = table.concat({
+    auth_type,
+    auth.oci_tenancy_id or "",
+    auth.oci_user_id or "",
+    auth.oci_fingerprint or "",
+    auth.oci_private_key and ngx.md5(auth.oci_private_key) or "",
+    auth.oci_private_key_file or "",
+    auth.oci_security_token_file or "",
+  }, "|")
+
+  local held = oci_identities[identity_key]
+  if held then
+    return held
+  end
+
+  ngx.log(ngx.DEBUG, "loading oci identity for plugin ", kong.plugin.get_id())
+
+  local identity, err = OCI.new({
+    auth_type = auth_type,
+    tenancy_id = auth.oci_tenancy_id,
+    user_id = auth.oci_user_id,
+    fingerprint = auth.oci_fingerprint,
+    private_key = auth.oci_private_key,
+    private_key_file = auth.oci_private_key_file,
+    security_token_file = auth.oci_security_token_file,
+  })
+  if not identity then
+    return { interface = nil, error = "cloud-authentication with OCI failed: " .. err }
+  end
+
+  -- store our item for the next time we need it
+  held = { interface = identity, error = nil }
+  oci_identities[identity_key] = held
+  this_cache[plugin_config] = held
+
+  return held
+end
+
+---
 -- Manages cloud SDKs, for using "workload identity" authentications,
 -- that are tied to this specific plugin in-memory.
 --
@@ -331,6 +402,9 @@ _M.cloud_identity_function = function(this_cache, plugin_config)
     this_cache[plugin_config] = { interface = aws, error = nil }
 
     return this_cache[plugin_config]
+
+  elseif plugin_config.model.provider == "oci" then
+    return oci_cloud_identity(this_cache, plugin_config)
   end
 end
 

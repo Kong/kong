@@ -643,7 +643,63 @@ describe("CP/DP config compat transformations #" .. strategy, function()
       end)
     end)
 
+    -- what a data plane older than 3.10 does not know of the oci provider
+    local function strip_oci(llm)
+      llm.model.options.oci = nil
+      for _, field in ipairs({ "oci_auth_type", "oci_tenancy_id", "oci_user_id", "oci_fingerprint",
+                               "oci_private_key", "oci_private_key_file", "oci_security_token_file" }) do
+        llm.auth[field] = nil
+      end
+    end
+
     describe("ai plugins supported providers", function()
+      it("[ai-proxy] tries to use the oci provider on older Kong versions", function()
+        -- [[ 3.10.x ]] --
+        local ai_proxy = admin.plugins:insert {
+          name = "ai-proxy",
+          enabled = true,
+          config = {
+            route_type = "llm/v1/chat",
+            auth = {
+              oci_auth_type = "api_key",
+              oci_tenancy_id = "ocid1.tenancy.oc1..example",
+              oci_user_id = "ocid1.user.oc1..example",
+              oci_fingerprint = "aa:bb:cc:dd",
+              oci_private_key = "a-private-key",
+            },
+            model = {
+              name = "any-model-name",
+              provider = "oci",
+              options = {
+                max_tokens = 512,
+                temperature = 0.5,
+                oci = {
+                  region = "us-chicago-1",
+                  compartment_id = "ocid1.compartment.oc1..example",
+                  transport = "native",
+                  api_format = "generic",
+                },
+              },
+            },
+          },
+        }
+        -- ]]
+
+        local expected = cycle_aware_deep_copy(ai_proxy)
+        -- llm_format
+        expected.config.llm_format = nil
+        -- 'ai fallback' field sets
+        expected.config.route_type = "preserve"
+        expected.config.model.provider = "openai"
+        -- the oci options and auth fields
+        strip_oci(expected.config)
+
+        do_assert(uuid(), "3.9.0", expected)
+
+        -- cleanup
+        admin.plugins:remove({ id = ai_proxy.id })
+      end)
+
       it("[ai-proxy] tries to use unsupported providers on older Kong versions", function()
         -- [[ 3.9.x ]] --
         local ai_proxy = admin.plugins:insert {
@@ -672,6 +728,8 @@ describe("CP/DP config compat transformations #" .. strategy, function()
         -- ]]
 
         local expected = cycle_aware_deep_copy(ai_proxy)
+        -- the oci provider and its fields are new in 3.10
+        strip_oci(expected.config)
         -- llm_format
         expected.config.llm_format = nil
         -- 'ai fallback' field sets
@@ -718,6 +776,8 @@ describe("CP/DP config compat transformations #" .. strategy, function()
         -- ]]
 
         local expected = cycle_aware_deep_copy(ai_proxy)
+        -- the oci provider and its fields are new in 3.10
+        strip_oci(expected.config)
 
         -- llm_format
         expected.config.llm_format = nil
@@ -791,6 +851,8 @@ describe("CP/DP config compat transformations #" .. strategy, function()
         -- ]]
 
         local expected = cycle_aware_deep_copy(ai_request_transformer)
+        -- the oci provider and its fields are new in 3.10
+        strip_oci(expected.config.llm)
 
         -- shared
         expected.config.max_request_body_size = nil
@@ -856,6 +918,8 @@ describe("CP/DP config compat transformations #" .. strategy, function()
         -- ]]
 
         local expected = cycle_aware_deep_copy(ai_response_transformer)
+        -- the oci provider and its fields are new in 3.10
+        strip_oci(expected.config.llm)
 
         -- shared
         expected.config.max_request_body_size = nil
@@ -915,6 +979,8 @@ describe("CP/DP config compat transformations #" .. strategy, function()
         -- ]]
 
         local expected = cycle_aware_deep_copy(ai_proxy)
+        -- the oci provider and its fields are new in 3.10
+        strip_oci(expected.config)
 
         -- llm_format
         expected.config.llm_format = nil
@@ -989,6 +1055,8 @@ describe("CP/DP config compat transformations #" .. strategy, function()
         -- ]]
 
         local expected = cycle_aware_deep_copy(ai_request_transformer)
+        -- the oci provider and its fields are new in 3.10
+        strip_oci(expected.config.llm)
 
         -- shared
         expected.config.max_request_body_size = nil
@@ -1045,6 +1113,8 @@ describe("CP/DP config compat transformations #" .. strategy, function()
         --]]
 
         local expected = cycle_aware_deep_copy(ai_response_transformer)
+        -- the oci provider and its fields are new in 3.10
+        strip_oci(expected.config.llm)
 
         -- shared
         expected.config.max_request_body_size = nil

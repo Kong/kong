@@ -1,0 +1,9 @@
+message: |
+  **ai-proxy**: Added a new LLM driver, `oci`, for Oracle Cloud Infrastructure (OCI) Generative AI.
+  Chat goes by the OpenAI-compatible endpoint, or by OCI's native chat API for the models that are
+  only served there (Cohere models and the endpoints of a Dedicated AI Cluster); the `preserve`
+  route type passes the OpenAI-compatible operations through, the Responses API among them.
+  Requests are signed by an OCI identity (a user's API signing key, a session's security token, or
+  the pod's service account on OKE with workload identity) or carry an OCI Generative AI API key.
+type: feature
+scope: Plugin
