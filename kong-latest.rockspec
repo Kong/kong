@@ -652,6 +652,7 @@ build = {
     ["kong.llm.drivers.bedrock"] = "kong/llm/drivers/bedrock.lua",
     ["kong.llm.drivers.huggingface"] = "kong/llm/drivers/huggingface.lua",
     ["kong.llm.drivers.oci"] = "kong/llm/drivers/oci.lua",
+    ["kong.llm.drivers.oci.native"] = "kong/llm/drivers/oci/native.lua",
     ["kong.llm.auth.oci"] = "kong/llm/auth/oci.lua",
 
 
