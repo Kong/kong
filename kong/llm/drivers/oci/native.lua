@@ -22,6 +22,9 @@ local uuid = require("kong.tools.uuid").uuid
 local _M = {}
 
 
+-- what ends an OpenAI stream, as the frame that follows the one it is appended to
+local LAST_FRAME_TERMINATOR = "\n\ndata: " .. ai_shared._CONST.SSE_TERMINATOR
+
 local COHERE_MODEL_PREFIX = "cohere."
 local DEDICATED_ENDPOINT_PREFIX = "ocid1.generativeaiendpoint"
 
@@ -607,7 +610,10 @@ function _M.from_stream_event(event_t, model_info)
   if event.apiFormat == "COHERE" then
     -- the last event repeats the whole text, and so does the one with the tool calls
     if event.finishReason then
-      return stream_chunk(state, model_info, {}, cohere_finish_reason(event)), nil, stream_usage(event.usage)
+      -- A COHERE stream ends with this event, not with a terminator of its
+      -- own: OpenAI's follows the last chunk, as a frame of the same event
+      local last = stream_chunk(state, model_info, {}, cohere_finish_reason(event))
+      return last .. LAST_FRAME_TERMINATOR, nil, stream_usage(event.usage)
     end
 
     if type(event.toolCalls) == "table" and #event.toolCalls > 0 then

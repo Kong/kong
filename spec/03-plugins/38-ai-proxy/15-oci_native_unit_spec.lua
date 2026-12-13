@@ -318,8 +318,17 @@ describe("kong.llm.drivers.oci, OCI's native chat API", function()
       assert.equal(0, calls.choices[1].delta.tool_calls[1].index)
       assert.equal("get_weather", calls.choices[1].delta.tool_calls[1]["function"].name)
 
-      local last = event(m, { apiFormat = "COHERE", text = "I will look.", finishReason = "COMPLETE",
-                              toolCalls = { { name = "get_weather", parameters = { city = "Paris" } } } })
+      -- the last event is the last chunk and, as OCI does not send one, OpenAI's terminator
+      local formatted, err = driver.from_format({ data = cjson.encode({
+        apiFormat = "COHERE", text = "I will look.", finishReason = "COMPLETE",
+        toolCalls = { { name = "get_weather", parameters = { city = "Paris" } } },
+      }) }, m, "stream/llm/v1/chat")
+      assert.is_nil(err)
+
+      local chunk, terminator = formatted:match("^(.-)\n\ndata: (.+)$")
+      assert.equal("[DONE]", terminator)
+
+      local last = cjson.decode(chunk)
       assert.equal("tool_calls", last.choices[1].finish_reason)
       assert.is_nil(last.choices[1].delta.content)
     end)
