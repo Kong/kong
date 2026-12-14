@@ -430,6 +430,50 @@ describe("kong.llm.drivers.oci, OCI's OpenAI-compatible endpoint", function()
       }, body.messages)
     end)
 
+    it("sends a Meta model's turn of several tool calls as one turn for each call", function()
+      local write = { id = "c1", type = "function", ["function"] = { name = "write", arguments = "{}" } }
+      local read = { id = "c2", type = "function", ["function"] = { name = "read", arguments = "{}" } }
+      local body = sent("meta.llama-4-scout-17b-16e-instruct", {
+        tools = TOOLS,
+        messages = {
+          { role = "user", content = "Write a file and read another." },
+          { role = "assistant", content = "On it.", tool_calls = { write, read } },
+          { role = "tool", tool_call_id = "c2", content = "read" },
+          { role = "tool", tool_call_id = "c1", content = "written" },
+          { role = "assistant", content = "Done." },
+        },
+      })
+
+      assert.same({
+        { role = "user", content = "Write a file and read another." },
+        { role = "assistant", content = "On it.", tool_calls = { write } },
+        { role = "tool", tool_call_id = "c1", content = "written" },
+        { role = "assistant", content = cjson.null, tool_calls = { read } },
+        { role = "tool", tool_call_id = "c2", content = "read" },
+        { role = "assistant", content = "Done." },
+      }, body.messages)
+    end)
+
+    it("leaves a turn of one tool call, and any other model's turn of several", function()
+      local write = { id = "c1", type = "function", ["function"] = { name = "write", arguments = "{}" } }
+      local read = { id = "c2", type = "function", ["function"] = { name = "read", arguments = "{}" } }
+      local one = {
+        { role = "user", content = "Write a file." },
+        { role = "assistant", tool_calls = { write } },
+        { role = "tool", tool_call_id = "c1", content = "written" },
+      }
+      local several = {
+        { role = "user", content = "Write a file and read another." },
+        { role = "assistant", tool_calls = { write, read } },
+        { role = "tool", tool_call_id = "c1", content = "written" },
+        { role = "tool", tool_call_id = "c2", content = "read" },
+      }
+
+      assert.equal(one, sent("meta.llama-3.3-70b-instruct", { messages = one, tools = TOOLS }).messages)
+      assert.equal(several, sent("openai.gpt-5", { messages = several, tools = TOOLS }).messages)
+      assert.equal(several, sent("xai.grok-4", { messages = several, tools = TOOLS }).messages)
+    end)
+
     it("leaves the messages without tools, and for any other model with them", function()
       local messages = {
         { role = "system", content = "Be brief." },

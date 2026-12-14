@@ -272,6 +272,62 @@ local function text_of(content)
 end
 
 
+-- A conversation in which the assistant made several tool calls in one turn, as
+-- one turn for each call with the answer to it after it. The same table when no
+-- turn has more than one call.
+local function one_call_a_turn(messages)
+  local out, split = {}, false
+  local i = 1
+
+  while i <= #messages do
+    local message = messages[i]
+    local calls = type(message) == "table" and message.role == "assistant" and message.tool_calls
+
+    if type(calls) ~= "table" or #calls < 2 then
+      out[#out + 1] = message
+      i = i + 1
+
+    else
+      split = true
+
+      -- the answers of the turn: the tool messages that follow it
+      local last = i
+      while type(messages[last + 1]) == "table" and messages[last + 1].role == "tool" do
+        last = last + 1
+      end
+
+      local answered = {}
+      for n, call in ipairs(calls) do
+        out[#out + 1] = {
+          role = "assistant",
+          content = n == 1 and message.content or cjson.null,
+          name = message.name,
+          tool_calls = { call },
+        }
+
+        for j = i + 1, last do
+          if not answered[j] and messages[j].tool_call_id == call.id then
+            answered[j] = true
+            out[#out + 1] = messages[j]
+          end
+        end
+      end
+
+      -- an answer that names no call of the turn stays, after them
+      for j = i + 1, last do
+        if not answered[j] then
+          out[#out + 1] = messages[j]
+        end
+      end
+
+      i = last + 1
+    end
+  end
+
+  return split and out or messages
+end
+
+
 -- An OpenAI chat request that OCI's OpenAI-compatible endpoint answers for one
 -- family of models and refuses for another is sent as the model takes it, so a
 -- client (an agent's harness, most of all) sends one request to every model:
@@ -279,6 +335,9 @@ end
 --   * OpenAI's own models take `max_completion_tokens` and refuse `max_tokens`.
 --   * Meta's models refuse a request with tools whose first message is not the
 --     user's: the instructions before it are said at the top of that message.
+--   * Meta's models answer with several tool calls in one turn and refuse the
+--     conversation that has them ("Parallel tool call is not supported yet"):
+--     the turn is sent as one turn for each call, its answer after it.
 local function as_the_model_takes_it(request, model_info)
   local model = model_info.name or request.model
 
@@ -295,9 +354,14 @@ local function as_the_model_takes_it(request, model_info)
     return
   end
 
+  if type(request.messages) ~= "table" then
+    return
+  end
+
+  request.messages = one_call_a_turn(request.messages)
+
   local messages = request.messages
-  if type(request.tools) ~= "table" or #request.tools == 0
-     or type(messages) ~= "table" or not is_instruction(messages[1]) then
+  if type(request.tools) ~= "table" or #request.tools == 0 or not is_instruction(messages[1]) then
     return
   end
 
