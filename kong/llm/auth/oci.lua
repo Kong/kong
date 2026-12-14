@@ -52,6 +52,10 @@ _M.AUTH_TYPES = { "api_key", "security_token", "oke_workload_identity" }
 
 local SA_TOKEN_FILE = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 local PROXYMUX_PORT = 12250
+-- The identity endpoint is called by the cluster's address, and its certificate
+-- names that address as an IP. nginx checks a certificate against DNS names only,
+-- so an address is checked by the name every cluster's API certificate carries.
+local KUBERNETES_TLS_NAME = "kubernetes.default.svc"
 -- how long a key and a token read from a file are kept before the file is read again
 local FILE_TTL = 30
 -- the life assumed of a security token that does not say when it expires
@@ -137,6 +141,10 @@ function _M.new(opts)
   self.now = opts.now or ngx.now
   self.service_account_token_file = opts.service_account_token_file or SA_TOKEN_FILE
   self.proxymux_port = opts.proxymux_port or PROXYMUX_PORT
+  local host = self.kubernetes_host
+  if host and (host:find("^%d+%.%d+%.%d+%.%d+$") or host:find(":", 1, true)) then
+    self.kubernetes_tls_name = KUBERNETES_TLS_NAME
+  end
 
   if not self.auth_type then
     return nil, "no OCI auth type: set auth.oci_auth_type or OCI_AUTH_TYPE to one of "
@@ -210,6 +218,7 @@ local function workload_credentials(self)
     -- the cluster's own certificate authority has to be trusted:
     -- lua_ssl_trusted_certificate = system,/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
     ssl_verify = true,
+    ssl_server_name = self.kubernetes_tls_name,
   })
   if not res then
     return nil, "the OKE identity endpoint did not answer: " .. tostring(err)

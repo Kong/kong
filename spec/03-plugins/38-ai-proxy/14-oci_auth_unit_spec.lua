@@ -255,6 +255,8 @@ describe("kong.llm.auth.oci", function()
         assert.equal("POST", asked[1].opts.method)
         assert.equal("Bearer sa-token", asked[1].opts.headers["Authorization"])
         assert.is_true(asked[1].opts.ssl_verify)
+        -- an address is checked by the DNS name the cluster's certificate carries
+        assert.equal("kubernetes.default.svc", asked[1].opts.ssl_server_name)
 
         -- the public half of the key that signs is what the cluster was handed
         local pod_key = cjson.decode(asked[1].opts.body).podKey
@@ -270,6 +272,17 @@ describe("kong.llm.auth.oci", function()
           content_sha256 = headers["X-Content-SHA256"],
         })
         assert.is_true(public:verify(ngx.decode_base64(auth.signature), s, "sha256"))
+      end)
+
+      it("checks the endpoint by its own name when it is called by one", function()
+        local id = assert(oci_auth.new({
+          auth_type = "oke_workload_identity", kubernetes_host = "kubernetes.example",
+          service_account_token_file = sa_token_file, http = http,
+          now = function() return now end,
+        }))
+        assert(id:sign(request))
+        assert.equal("https://kubernetes.example:12250/resourcePrincipalSessionTokens", asked[1].url)
+        assert.is_nil(asked[1].opts.ssl_server_name)
       end)
 
       it("keeps the token until half its life is over, then asks again", function()
