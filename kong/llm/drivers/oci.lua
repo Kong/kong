@@ -240,6 +240,97 @@ function _M.from_format(response_string, model_info, route_type)
 end
 
 
+local OPENAI_MODEL_PREFIX = "openai."
+local OPENAI_OPEN_WEIGHTS_PREFIX = "openai.gpt-oss"
+local META_MODEL_PREFIX = "meta."
+
+
+local function starts_with(s, prefix)
+  return type(s) == "string" and s:sub(1, #prefix) == prefix
+end
+
+
+local function is_instruction(message)
+  return type(message) == "table" and (message.role == "system" or message.role == "developer")
+end
+
+
+-- the text of a message's content, which is a string or a list of parts
+local function text_of(content)
+  if type(content) == "string" then
+    return content
+  end
+
+  local texts = {}
+  for _, part in ipairs(type(content) == "table" and content or {}) do
+    if type(part) == "table" and part.type == "text" and part.text then
+      texts[#texts + 1] = part.text
+    end
+  end
+
+  return table.concat(texts, "\n")
+end
+
+
+-- An OpenAI chat request that OCI's OpenAI-compatible endpoint answers for one
+-- family of models and refuses for another is sent as the model takes it, so a
+-- client (an agent's harness, most of all) sends one request to every model:
+--
+--   * OpenAI's own models take `max_completion_tokens` and refuse `max_tokens`.
+--   * Meta's models refuse a request with tools whose first message is not the
+--     user's: the instructions before it are said at the top of that message.
+local function as_the_model_takes_it(request, model_info)
+  local model = model_info.name or request.model
+
+  if starts_with(model, OPENAI_MODEL_PREFIX) and not starts_with(model, OPENAI_OPEN_WEIGHTS_PREFIX) then
+    if request.max_tokens ~= nil then
+      request.max_completion_tokens = request.max_completion_tokens or request.max_tokens
+      request.max_tokens = nil
+    end
+
+    return
+  end
+
+  if not starts_with(model, META_MODEL_PREFIX) then
+    return
+  end
+
+  local messages = request.messages
+  if type(request.tools) ~= "table" or #request.tools == 0
+     or type(messages) ~= "table" or not is_instruction(messages[1]) then
+    return
+  end
+
+  local instructions, rest = {}, {}
+  for i, message in ipairs(messages) do
+    if #rest == 0 and is_instruction(message) then
+      instructions[#instructions + 1] = text_of(message.content)
+    else
+      rest[#rest + 1] = messages[i]
+    end
+  end
+
+  local said = table.concat(instructions, "\n\n")
+  local first = rest[1]
+  if type(first) ~= "table" or first.role ~= "user" then
+    -- nothing of the user's to say them in: they are the user's first message
+    table.insert(rest, 1, { role = "user", content = said })
+
+  elseif type(first.content) == "table" then
+    local content = { { type = "text", text = said } }
+    for _, part in ipairs(first.content) do
+      content[#content + 1] = part
+    end
+    rest[1] = { role = "user", content = content, name = first.name }
+
+  else
+    rest[1] = { role = "user", content = said .. "\n\n" .. text_of(first.content), name = first.name }
+  end
+
+  request.messages = rest
+end
+
+
 function _M.to_format(request_table, model_info, route_type)
   if route_type == "preserve" then
     -- do nothing
@@ -247,7 +338,12 @@ function _M.to_format(request_table, model_info, route_type)
   end
 
   if transport_of(model_info) ~= "native" then
-    return openai_driver.to_format(request_table, model_info, route_type)
+    local request, content_type, err = openai_driver.to_format(request_table, model_info, route_type)
+    if request and route_type == "llm/v1/chat" then
+      as_the_model_takes_it(request, model_info)
+    end
+
+    return request, content_type, err
   end
 
   ngx.log(ngx.DEBUG, "converting from kong type to ", model_info.provider, "/", route_type)

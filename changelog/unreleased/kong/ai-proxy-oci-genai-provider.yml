@@ -5,5 +5,8 @@ message: |
   route type passes the OpenAI-compatible operations through, the Responses API among them.
   Requests are signed by an OCI identity (a user's API signing key, a session's security token, or
   the pod's service account on OKE with workload identity) or carry an OCI Generative AI API key.
+  A chat request is sent as the model takes it: `max_tokens` as `max_completion_tokens` for OpenAI's
+  models, and the system messages before a request with tools inside the user's first message for
+  Meta's models.
 type: feature
 scope: Plugin

@@ -339,3 +339,112 @@ describe("kong.llm.drivers.oci, OCI's native chat API", function()
     end)
   end)
 end)
+
+
+describe("kong.llm.drivers.oci, OCI's OpenAI-compatible endpoint", function()
+  local driver
+
+  lazy_setup(function()
+    _G.kong = _G.kong or {}
+    driver = require "kong.llm.drivers.oci"
+  end)
+
+  local function sent(name, request)
+    return assert(driver.to_format(request, model(name), "llm/v1/chat"))
+  end
+
+  describe("to_format()", function()
+    it("asks an OpenAI model for max_completion_tokens, which is what it takes", function()
+      local body = sent("openai.gpt-5", { messages = {}, max_tokens = 64 })
+
+      assert.equal(64, body.max_completion_tokens)
+      assert.is_nil(body.max_tokens)
+    end)
+
+    it("keeps an OpenAI model's own max_completion_tokens over max_tokens", function()
+      local body = sent("openai.gpt-5", { messages = {}, max_tokens = 64, max_completion_tokens = 32 })
+
+      assert.equal(32, body.max_completion_tokens)
+      assert.is_nil(body.max_tokens)
+    end)
+
+    it("leaves max_tokens for the models that take it", function()
+      for _, name in ipairs({ "meta.llama-3.3-70b-instruct", "openai.gpt-oss-120b", "xai.grok-4" }) do
+        local body = sent(name, { messages = {}, max_tokens = 64 })
+
+        assert.equal(64, body.max_tokens)
+        assert.is_nil(body.max_completion_tokens)
+      end
+    end)
+
+    it("says the instructions at the top of the user's first message, for a Meta model with tools", function()
+      local body = sent("meta.llama-4-scout-17b-16e-instruct", {
+        tools = TOOLS,
+        messages = {
+          { role = "system", content = "Be brief." },
+          { role = "developer", content = { { type = "text", text = "Use the tools." } } },
+          { role = "user", content = "Say hello." },
+          { role = "assistant", content = "Hello." },
+        },
+      })
+
+      assert.same({
+        { role = "user", content = "Be brief.\n\nUse the tools.\n\nSay hello." },
+        { role = "assistant", content = "Hello." },
+      }, body.messages)
+    end)
+
+    it("keeps the parts of the user's first message, the instructions before them", function()
+      local body = sent("meta.llama-3.2-90b-vision-instruct", {
+        tools = TOOLS,
+        messages = {
+          { role = "system", content = "Be brief." },
+          { role = "user", content = {
+            { type = "text", text = "What is this?" },
+            { type = "image_url", image_url = { url = "https://example.com/a.png" } },
+          } },
+        },
+      })
+
+      assert.same({
+        { role = "user", content = {
+          { type = "text", text = "Be brief." },
+          { type = "text", text = "What is this?" },
+          { type = "image_url", image_url = { url = "https://example.com/a.png" } },
+        } },
+      }, body.messages)
+    end)
+
+    it("makes the instructions the user's first message when none of the user's follows", function()
+      local body = sent("meta.llama-3.3-70b-instruct", {
+        tools = TOOLS,
+        messages = {
+          { role = "system", content = "Be brief." },
+          { role = "assistant", content = "Hello." },
+        },
+      })
+
+      assert.same({
+        { role = "user", content = "Be brief." },
+        { role = "assistant", content = "Hello." },
+      }, body.messages)
+    end)
+
+    it("leaves the messages without tools, and for any other model with them", function()
+      local messages = {
+        { role = "system", content = "Be brief." },
+        { role = "user", content = "Say hello." },
+      }
+
+      assert.same(messages, sent("meta.llama-3.3-70b-instruct", { messages = messages }).messages)
+      assert.same(messages, sent("xai.grok-4", { messages = messages, tools = TOOLS }).messages)
+      assert.same(messages, sent("openai.gpt-5", { messages = messages, tools = TOOLS }).messages)
+    end)
+
+    it("does not touch a request that is sent as it is asked", function()
+      local body = assert(driver.to_format({ max_tokens = 64 }, model("openai.gpt-5"), "preserve"))
+
+      assert.equal(64, body.max_tokens)
+    end)
+  end)
+end)
