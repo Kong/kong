@@ -8,6 +8,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+    - name: Harden the runner (Audit all outbound calls)
+      uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      with:
+        egress-policy: audit
+
     - name: backport master label found
       run: echo "Please do not backport into master, instead, create a PR targeting master and backport from it instead."; exit 1
       if: ${{ contains(github.event.*.labels.*.name, 'backport master') }}

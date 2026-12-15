@@ -13,6 +13,11 @@ jobs:
       contains(github.event.comment.body, 'cherry-pick the changes locally and resolve any conflicts')
 
     steps:
+    - name: Harden the runner (Audit all outbound calls)
+      uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      with:
+        egress-policy: audit
+
     - name: Fetch mapping file
       id: fetch_mapping
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
