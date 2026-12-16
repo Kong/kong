@@ -66,13 +66,18 @@ local function add_vary_header(header_filter)
   end
 end
 
+-- Returns two booleans: whether all origins are allowed (the
+-- Access-Control-Allow-Origin header was set to "*"), and whether an
+-- Access-Control-Allow-Origin header was set for this request at all.
+-- The second value is false when the request origin did not match any
+-- configured origin, in which case no credentials header may be sent.
 local function configure_origin(conf, header_filter, req_origin)
   local n_origins = conf.origins ~= nil and #conf.origins or 0
   local set_header = kong.response.set_header
 
   if n_origins == 0 or (n_origins == 1 and conf.origins[1] == "*") then
     set_header("Access-Control-Allow-Origin", "*")
-    return true
+    return true, true
   end
 
   -- always set Vary header (it can be used for calculating cache key)
@@ -90,7 +95,7 @@ local function configure_origin(conf, header_filter, req_origin)
 
     if from then
       set_header("Access-Control-Allow-Origin", conf.origins[1])
-      return false
+      return false, true
     end
   end
 
@@ -102,7 +107,7 @@ local function configure_origin(conf, header_filter, req_origin)
       for _, entry in ipairs(conf.origins) do
         if entry == "*" then
           set_header("Access-Control-Allow-Origin", "*")
-          return true
+          return true, true
         end
 
         local domain
@@ -161,18 +166,28 @@ local function configure_origin(conf, header_filter, req_origin)
 
       if found then
         set_header("Access-Control-Allow-Origin", normalized_req_origin.domain)
-        return false
+        return false, true
       end
     end
   end
 
   kong.response.clear_header("Access-Control-Allow-Origin")
-  return false
+  return false, false
 end
 
 
-local function configure_credentials(conf, allow_all, header_filter, req_origin)
+local function configure_credentials(conf, allow_all, origin_allowed,
+                                     header_filter, req_origin)
   local set_header = kong.response.set_header
+
+  if not origin_allowed then
+    -- The request origin did not match the configured origins and no
+    -- Access-Control-Allow-Origin header was set, so credentials must
+    -- not be allowed either. Clear the header in case the upstream
+    -- set it.
+    kong.response.clear_header("Access-Control-Allow-Credentials")
+    return
+  end
 
   if not conf.credentials then
     return
@@ -211,8 +226,8 @@ function CorsHandler:access(conf)
     return
   end
 
-  local allow_all = configure_origin(conf, false, req_origin)
-  configure_credentials(conf, allow_all, false, req_origin)
+  local allow_all, origin_allowed = configure_origin(conf, false, req_origin)
+  configure_credentials(conf, allow_all, origin_allowed, false, req_origin)
 
   local set_header = kong.response.set_header
 
@@ -256,8 +271,8 @@ function CorsHandler:header_filter(conf)
     return
   end
 
-  local allow_all = configure_origin(conf, true, req_origin)
-  configure_credentials(conf, allow_all, true, req_origin)
+  local allow_all, origin_allowed = configure_origin(conf, true, req_origin)
+  configure_credentials(conf, allow_all, origin_allowed, true, req_origin)
 
   if conf.exposed_headers and #conf.exposed_headers > 0 then
     kong.response.set_header("Access-Control-Expose-Headers",
