@@ -146,7 +146,14 @@ local function load_into_db(entities, meta)
 
       primary_key = schema:extract_pk_values(entity)
 
-      ok, err, err_t = db[schema_name]:upsert(primary_key, entity, options)
+      local entity_options = options
+      if schema_name == "ca_certificates" and meta._transform == false and
+         (entity.cert_digest == nil or entity.cert_digest == null)
+      then
+        entity_options = { transform = true }
+      end
+
+      ok, err, err_t = db[schema_name]:upsert(primary_key, entity, entity_options)
       if not ok then
         return nil, err, err_t
       end
