@@ -2504,3 +2504,158 @@ describe("json_array_iterator", function()
     )
   end)
 end)
+
+describe("bedrock reasoningContent response transformation", function()
+  local bedrock_driver
+  local model_info = {
+    route_type = "llm/v1/chat",
+    name = "anthropic.claude-opus-4-5-v1:0",
+    provider = "bedrock",
+  }
+
+  setup(function()
+    package.loaded["kong.llm.drivers.bedrock"] = nil
+    bedrock_driver = require("kong.llm.drivers.bedrock")
+  end)
+
+  it("preserves text content when reasoningContent is the first block", function()
+    local bedrock_response = cjson.encode({
+      output = {
+        message = {
+          role = "assistant",
+          content = {
+            {
+              reasoningContent = {
+                reasoningText = {
+                  text = "Internal reasoning...",
+                  signature = "sig123",
+                },
+              },
+            },
+            {
+              text = "Final answer.",
+            },
+          },
+        },
+      },
+      stopReason = "end_turn",
+      usage = {
+        inputTokens = 10,
+        outputTokens = 20,
+        totalTokens = 30,
+      },
+    })
+
+    local res_json, err = bedrock_driver.from_format(bedrock_response, model_info, "llm/v1/chat")
+    assert.is_nil(err)
+
+    local res = cjson.decode(res_json)
+    assert.same("Final answer.", res.choices[1].message.content)
+    assert.same("assistant", res.choices[1].message.role)
+    assert.same("stop", res.choices[1].finish_reason)
+  end)
+
+  it("concatenates multiple text blocks after reasoningContent", function()
+    local bedrock_response = cjson.encode({
+      output = {
+        message = {
+          role = "assistant",
+          content = {
+            {
+              reasoningContent = {
+                reasoningText = {
+                  text = "Thinking...",
+                },
+              },
+            },
+            {
+              text = "First paragraph.",
+            },
+            {
+              text = "Second paragraph.",
+            },
+          },
+        },
+      },
+      stopReason = "end_turn",
+    })
+
+    local res_json, err = bedrock_driver.from_format(bedrock_response, model_info, "llm/v1/chat")
+    assert.is_nil(err)
+
+    local res = cjson.decode(res_json)
+    assert.same("First paragraph.\nSecond paragraph.", res.choices[1].message.content)
+  end)
+
+  it("preserves both text content and tool_calls after reasoningContent", function()
+    local bedrock_response = cjson.encode({
+      output = {
+        message = {
+          role = "assistant",
+          content = {
+            {
+              reasoningContent = {
+                reasoningText = {
+                  text = "Need to call sumArea.",
+                },
+              },
+            },
+            {
+              text = "Calculating now.",
+            },
+            {
+              toolUse = {
+                toolUseId = "tooluse_123",
+                name = "sumArea",
+                input = { areas = { 1, 2, 3 } },
+              },
+            },
+          },
+        },
+      },
+      stopReason = "tool_use",
+    })
+
+    local res_json, err = bedrock_driver.from_format(bedrock_response, model_info, "llm/v1/chat")
+    assert.is_nil(err)
+
+    local res = cjson.decode(res_json)
+    assert.same("Calculating now.", res.choices[1].message.content)
+    assert.same("tool_calls", res.choices[1].finish_reason)
+    assert.same("sumArea", res.choices[1].message.tool_calls[1]["function"].name)
+  end)
+
+  it("keeps content nil when only reasoningContent and toolUse are returned", function()
+    local bedrock_response = cjson.encode({
+      output = {
+        message = {
+          role = "assistant",
+          content = {
+            {
+              reasoningContent = {
+                reasoningText = {
+                  text = "Calling tool directly.",
+                },
+              },
+            },
+            {
+              toolUse = {
+                toolUseId = "tooluse_456",
+                name = "sumArea",
+                input = { areas = { 4, 5 } },
+              },
+            },
+          },
+        },
+      },
+      stopReason = "tool_use",
+    })
+
+    local res_json, err = bedrock_driver.from_format(bedrock_response, model_info, "llm/v1/chat")
+    assert.is_nil(err)
+
+    local res = cjson.decode(res_json)
+    assert.is_nil(res.choices[1].message.content)
+    assert.same("sumArea", res.choices[1].message.tool_calls[1]["function"].name)
+  end)
+end)
