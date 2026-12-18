@@ -8,6 +8,7 @@ local kong = kong
 local pairs = pairs
 local null = ngx.null
 local ngx_time= ngx.time
+local floor = math.floor
 local shm = ngx.shared.kong_rate_limiting_counters
 local fmt = string.format
 
@@ -77,6 +78,13 @@ local sock_opts = {}
 
 
 local EXPIRATION = require "kong.plugins.rate-limiting.expiration"
+
+--- Computes the window expiration timestamp in Unix seconds.
+-- `timestamp.get_timestamps` returns window start times in milliseconds while
+-- `EXPIRATION` values and Redis `EXPIREAT` / `ngx.time()` are in seconds.
+local function get_expire_at(period_date_ms, period)
+  return floor(period_date_ms / 1000) + EXPIRATION[period]
+end
 
 local function get_redis_configuration(plugin_conf)
   return {
@@ -293,6 +301,8 @@ local function update_local_counters(conf, periods, limits, identifier, value)
       local cache_key = get_local_key(conf, identifier, period, period_date)
 
       cur_delta[db_key][cache_key] = (cur_delta[db_key][cache_key] or 0) + value
+      cur_usage_expire_at[db_key][cache_key] = cur_usage_expire_at[db_key][cache_key]
+                                               or get_expire_at(period_date, period)
     end
   end
 
@@ -385,12 +395,13 @@ return {
       -- use local cache to reduce the number of redis calls
       -- also by pass the logic of incrementing the counter
       if conf.sync_rate ~= SYNC_RATE_REALTIME and cur_usage[db_key][cache_key] then
-        if cur_usage_expire_at[db_key][cache_key] > ngx_time() then
+        local expire_at = cur_usage_expire_at[db_key][cache_key]
+        if expire_at and expire_at > ngx_time() then
           return cur_usage[db_key][cache_key] + (cur_delta[db_key][cache_key] or 0)
         end
 
         cur_usage[db_key][cache_key] = 0
-        cur_usage_expire_at[db_key][cache_key] = periods[period] + EXPIRATION[period]
+        cur_usage_expire_at[db_key][cache_key] = get_expire_at(periods[period], period)
         cur_delta[db_key][cache_key] = 0
 
         return 0
@@ -429,7 +440,7 @@ return {
 
       if conf.sync_rate ~= SYNC_RATE_REALTIME then
         cur_usage[db_key][cache_key] = current_metric or 0
-        cur_usage_expire_at[db_key][cache_key] = periods[period] + EXPIRATION[period]
+        cur_usage_expire_at[db_key][cache_key] = get_expire_at(periods[period], period)
         -- The key was just read from Redis using `incr`, which incremented it
         -- by 1. Adjust the value to account for the prior increment.
         cur_delta[db_key][cache_key] = -1
