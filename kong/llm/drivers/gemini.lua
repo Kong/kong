@@ -44,24 +44,38 @@ local function is_content_safety_failure(content)
           and content.candidates[1].finishReason == "SAFETY"
 end
 
-local function is_response_content(content)
-  return content
-        and content.candidates
-        and #content.candidates > 0
-        and content.candidates[1].content
-        and content.candidates[1].content.parts
-        and #content.candidates[1].content.parts > 0
-        and content.candidates[1].content.parts[1].text
+local function extract_parts(parts)
+  local text_buf
+  local tool_calls
+
+  for _, part in ipairs(parts) do
+    if part.text then
+      text_buf = text_buf or buffer.new()
+      text_buf:put(part.text)
+    end
+
+    if part.functionCall then
+      tool_calls = tool_calls or {}
+      table_insert(tool_calls, {
+        ['function'] = {
+          name = part.functionCall.name,
+          arguments = cjson.encode(part.functionCall.args),
+        },
+        ['type'] = "function",
+      })
+    end
+  end
+
+  return text_buf and text_buf:tostring() or nil, tool_calls
 end
 
-local function is_tool_content(content)
+local function has_content_parts(content)
   return content
         and content.candidates
         and #content.candidates > 0
         and content.candidates[1].content
         and content.candidates[1].content.parts
         and #content.candidates[1].content.parts > 0
-        and content.candidates[1].content.parts[1].functionCall
 end
 
 local function is_function_call_message(message)
@@ -99,20 +113,31 @@ local function handle_stream_event(event_t, model_info, route_type)
 
   local finish_reason = has_finish_reason(event)  -- may be nil
 
-  if is_response_content(event) then
+  if has_content_parts(event) then
+    local text, tool_calls = extract_parts(event.candidates[1].content.parts)
+    if not text and not tool_calls then
+      return
+    end
+
     local metadata = {}
     metadata.finish_reason     = finish_reason
     metadata.completion_tokens = event.usageMetadata and event.usageMetadata.candidatesTokenCount or 0
     metadata.prompt_tokens     = event.usageMetadata and event.usageMetadata.promptTokenCount or 0
 
+    local delta = {}
+    if text then
+      delta.content = text
+      delta.role = "assistant"
+    end
+    if tool_calls then
+      delta.tool_calls = tool_calls
+    end
+
     local new_event = {
       model = model_info.name,
       choices = {
         [1] = {
-          delta = {
-            content = event.candidates[1].content.parts[1].text or "",
-            role = "assistant",
-          },
+          delta = delta,
           index = 0,
           finish_reason = finish_reason
         },
@@ -120,45 +145,6 @@ local function handle_stream_event(event_t, model_info, route_type)
     }
 
     return cjson.encode(new_event), nil, metadata
-  
-  elseif is_tool_content(event) then
-    local metadata = {}
-    metadata.finish_reason     = finish_reason
-    metadata.completion_tokens = event.usageMetadata and event.usageMetadata.candidatesTokenCount or 0
-    metadata.prompt_tokens     = event.usageMetadata and event.usageMetadata.promptTokenCount or 0
-
-    if event.candidates and #event.candidates > 0 then
-      local new_event = {
-        model = model_info.name,
-        choices = {
-          [1] = {
-            delta = {
-              tool_calls = {},
-            },
-            index = 0,
-            finish_reason = finish_reason
-          },
-        },
-      }
-
-      local function_call_responses = event.candidates[1].content.parts
-
-      if function_call_responses and #function_call_responses > 0 then
-        for i, v in ipairs(function_call_responses) do
-          new_event.choices[1].delta.tool_calls[i] = {
-            ['function'] = {
-              name = v.functionCall.name,
-              arguments = cjson.encode(v.functionCall.args),
-            },
-            ['type'] = "function",
-          }
-        end
-      end
-
-      return cjson.encode(new_event), nil, metadata
-    end
-
-
   end
 end
 
@@ -410,36 +396,27 @@ local function from_gemini_chat_openai(response, model_info, route_type)
 
       return nil, err
 
-    elseif is_response_content(response) then
-      messages.choices[1] = {
-        index = 0,
-        message = {
-          role = "assistant",
-          content = response.candidates[1].content.parts[1].text,
-        },
-        finish_reason = string_lower(response.candidates[1].finishReason),
-      }
-      messages.object = "chat.completion"
-      messages.model = model_info.name
+    elseif has_content_parts(response) then
+      local candidate = response.candidates[1]
+      local text, tool_calls = extract_parts(candidate.content.parts)
 
-    elseif is_tool_content(response) then
-      messages.choices[1] = {
-        index = 0,
-        message = {
-          role = "assistant",
-          tool_calls = {},
-        },
-      }
+      if text or tool_calls then
+        local finish_reason = candidate.finishReason and string_lower(candidate.finishReason) or nil
+        if tool_calls then
+          finish_reason = "tool_calls"
+        end
 
-      local function_call_responses = response.candidates[1].content.parts
-      for i, v in ipairs(function_call_responses) do
-        messages.choices[1].message.tool_calls[i] =
-          {
-            ['function'] = {
-              name = v.functionCall.name,
-              arguments = cjson.encode(v.functionCall.args),
-            },
-          }
+        messages.choices[1] = {
+          index = 0,
+          message = {
+            role = "assistant",
+            content = text,
+            tool_calls = tool_calls,
+          },
+          finish_reason = finish_reason,
+        }
+        messages.object = "chat.completion"
+        messages.model = model_info.name
       end
     end
 
