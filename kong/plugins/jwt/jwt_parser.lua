@@ -136,7 +136,9 @@ local alg_verify = {
 
     --  1.  The JWS Signature value MUST be a 64-octet sequence.  If it is
     --      not a 64-octet sequence, the validation has failed.
-    assert(#signature == 64, "Signature must be 64 bytes.")
+    if #signature ~= 64 then
+      return false
+    end
     return pkey:verify(signature, data, "sha256", nil, { ecdsa_use_raw = true })
   end,
   ES384 = function(data, signature, key)
@@ -149,7 +151,9 @@ local alg_verify = {
     --  132-octet sequence.
     local pkey, _ = openssl_pkey.new(key)
     assert(pkey, "Consumer Public Key is Invalid")
-    assert(#signature == 96, "Signature must be 96 bytes.")
+    if #signature ~= 96 then
+      return false
+    end
     return pkey:verify(signature, data, "sha384", nil, { ecdsa_use_raw = true })
   end,
 
@@ -163,26 +167,34 @@ local alg_verify = {
     --  132-octet sequence.
     local pkey, _ = openssl_pkey.new(key)
     assert(pkey, "Consumer Public Key is Invalid")
-    assert(#signature == 132, "Signature must be 132 bytes.")
+    if #signature ~= 132 then
+      return false
+    end
     return pkey:verify(signature, data, "sha512", nil, { ecdsa_use_raw = true })
   end,
 
   PS256 = function(data, signature, key)
     local pkey, _ = openssl_pkey.new(key)
     assert(pkey, "Consumer Public Key is Invalid")
-    assert(#signature == 256, "Signature must be 256 bytes")
+    if #signature ~= 256 then
+      return false
+    end
     return pkey:verify(signature, data, "sha256", openssl_pkey.PADDINGS.RSA_PKCS1_PSS_PADDING)
   end,
   PS384 = function(data, signature, key)
     local pkey, _ = openssl_pkey.new(key)
     assert(pkey, "Consumer Public Key is Invalid")
-    assert(#signature == 256, "Signature must be 256 bytes")
+    if #signature ~= 256 then
+      return false
+    end
     return pkey:verify(signature, data, "sha384", openssl_pkey.PADDINGS.RSA_PKCS1_PSS_PADDING)
   end,
   PS512 = function(data, signature, key)
     local pkey, _ = openssl_pkey.new(key)
     assert(pkey, "Consumer Public Key is Invalid")
-    assert(#signature == 256, "Signature must be 256 bytes")
+    if #signature ~= 256 then
+      return false
+    end
     return pkey:verify(signature, data, "sha512", openssl_pkey.PADDINGS.RSA_PKCS1_PSS_PADDING)
   end,
   EdDSA = function(data, signature, key)

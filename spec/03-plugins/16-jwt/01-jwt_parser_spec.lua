@@ -1,5 +1,12 @@
 local jwt_parser = require "kong.plugins.jwt.jwt_parser"
 local fixtures   = require "spec.03-plugins.16-jwt.fixtures"
+local b64        = require "ngx.base64"
+
+
+local function with_signature(token, signature)
+  local header_64, claims_64 = token:match("^([^.]+)%.([^.]+)%.")
+  return header_64 .. "." .. claims_64 .. "." .. b64.encode_base64url(signature)
+end
 
 
 describe("Plugin: jwt (parser)", function()
@@ -283,6 +290,29 @@ describe("Plugin: jwt (parser)", function()
         local jwt = assert(jwt_parser:new(token))
         assert.True(jwt:verify_signature(fixtures.ps512_public_key))
         assert.False(jwt:verify_signature(fixtures.es256_public_key))
+      end
+    end)
+
+    describe("with a signature of invalid length", function()
+      local cases = {
+        { alg = "ES256", length = 64 },
+        { alg = "ES384", length = 96 },
+        { alg = "ES512", length = 132 },
+        { alg = "PS256", length = 256 },
+        { alg = "PS384", length = 256 },
+        { alg = "PS512", length = 256 },
+      }
+
+      for _, case in ipairs(cases) do
+        it("returns false using " .. case.alg, function()
+          local prefix = case.alg:lower()
+          local token = jwt_parser.encode({sub = "foo"}, fixtures[prefix .. "_private_key"], case.alg)
+
+          for _, length in ipairs({ 3, case.length - 1, case.length + 1 }) do
+            local jwt = assert(jwt_parser:new(with_signature(token, string.rep("a", length))))
+            assert.False(jwt:verify_signature(fixtures[prefix .. "_public_key"]))
+          end
+        end)
       end
     end)
   end)
