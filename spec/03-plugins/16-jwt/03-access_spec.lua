@@ -903,6 +903,23 @@ for _, strategy in helpers.each_strategy() do
         assert.equal("jwt_tests_rsa_consumer_10", body.headers["x-consumer-username"])
         assert.equal(rsa_jwt_secret_5.key, body.headers["x-credential-identifier"])
       end)
+      it("returns 401 Unauthorized if the signature has an invalid length", function()
+        PAYLOAD.iss = rsa_jwt_secret_5.key
+        local jwt = jwt_encoder.encode(PAYLOAD, fixtures.es384_private_key, "ES384")
+        -- replace the signature with 3 bytes, shorter than any valid ES384 signature
+        local authorization = "Bearer " .. jwt:match("^(.+%.)") .. "AAAA"
+        local res = assert(proxy_client:send {
+          method  = "GET",
+          path    = "/request",
+          headers = {
+            ["Authorization"] = authorization,
+            ["Host"]          = "jwt1.test",
+          }
+        })
+        local body = assert.res_status(401, res)
+        local json = cjson.decode(body)
+        assert.same({ message = "Invalid signature" }, json)
+      end)
     end)
 
     describe("PS256", function()
@@ -941,6 +958,23 @@ for _, strategy in helpers.each_strategy() do
         assert.equal("jwt_tests_rsa_consumer_12", body.headers["x-consumer-username"])
         assert.equal(rsa_jwt_secret_7.key, body.headers["x-credential-identifier"])
         assert.equal(nil, body.headers["x-credential-username"])
+      end)
+      it("returns 401 Unauthorized if the signature has an invalid length", function()
+        PAYLOAD.iss = rsa_jwt_secret_7.key
+        local jwt = jwt_encoder.encode(PAYLOAD, fixtures.ps256_private_key, "PS256")
+        -- replace the signature with 3 bytes, shorter than any valid PS256 signature
+        local authorization = "Bearer " .. jwt:match("^(.+%.)") .. "AAAA"
+        local res = assert(proxy_client:send {
+          method  = "GET",
+          path    = "/request",
+          headers = {
+            ["Authorization"] = authorization,
+            ["Host"]          = "jwt1.test",
+          }
+        })
+        local body = assert.res_status(401, res)
+        local json = cjson.decode(body)
+        assert.same({ message = "Invalid signature" }, json)
       end)
     end)
 
