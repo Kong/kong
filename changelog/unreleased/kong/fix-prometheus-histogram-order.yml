@@ -1,0 +1,4 @@
+message: |
+  **Prometheus**: Fixed interleaved histogram output by keeping buckets, count, and sum together for each label set.
+type: bugfix
+scope: Plugin
