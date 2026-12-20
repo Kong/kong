@@ -908,6 +908,41 @@ function Prometheus:histogram(name, help, label_names, buckets)
   return register(self, name, help, label_names, buckets, TYPE_HISTOGRAM)
 end
 
+-- Keep each labeled histogram's count and sum immediately after its
+-- final bucket. Only change the sort keys, never the shared dictionary.
+local function sort_metric_keys(keys, registry)
+  local original = {}
+  for i = 1, #keys do
+    local key = keys[i]
+    local start = key:find("{", 1, true)
+    if start then
+      local suffix
+      if key:sub(start - 6, start - 1) == "_count" then
+        suffix = "_count"
+      elseif key:sub(start - 4, start - 1) == "_sum" then
+        suffix = "_sum"
+      end
+
+      if suffix then
+        local name = key:sub(1, start - #suffix - 1)
+        local metric = registry[name]
+        if metric and metric.typ == TYPE_HISTOGRAM then
+          local sort_key = name .. "_bucket" .. key:sub(start, -2) .. ',le="Inf"}' .. suffix
+          original[sort_key] = key
+          keys[i] = sort_key
+        end
+      end
+    end
+  end
+
+  table_sort(keys)
+  if next(original) then
+    for i = 1, #keys do
+      keys[i] = original[keys[i]] or keys[i]
+    end
+  end
+end
+
 -- Prometheus compatible metric data as an array of strings.
 --
 -- Returns:
@@ -938,7 +973,7 @@ function Prometheus:metric_data(write_fn, local_only)
   end
   -- Prometheus server expects buckets of a histogram to appear in increasing
   -- numerical order of their label values.
-  table_sort(keys)
+  sort_metric_keys(keys, self.registry)
 
   local seen_metrics = tb_new(0, count)
 
