@@ -1,0 +1,6 @@
+message: |
+  Added the **Akeyless** vault backend. Secrets can be referenced with `{vault://akeyless-vault/<path>[/<json-key>]}`
+  and are fetched from the Akeyless Secrets Manager REST API (`api_key`, `token`, `kubernetes`, `aws_iam`,
+  `azure_ad`, `gcp`, and `universal_identity` auth methods).
+type: feature
+scope: Core
