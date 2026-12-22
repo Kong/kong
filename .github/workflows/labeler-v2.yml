@@ -10,4 +10,9 @@ jobs:
       pull-requests: write
     runs-on: ubuntu-latest
     steps:
+    - name: Harden the runner (Audit all outbound calls)
+      uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      with:
+        egress-policy: audit
+
     - uses: actions/labeler@f27b608878404679385c85cfa523b85ccb86e213 # v6.1.0
