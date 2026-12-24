@@ -1,0 +1,3 @@
+message: "**ai-proxy**: Fixed an issue where only the last system message of a request was sent to Anthropic when the request had several of them."
+type: bugfix
+scope: Plugin
