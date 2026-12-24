@@ -8,7 +8,7 @@ local llm            = require("kong.llm")
 local _M = {
   NAME = "ai-request-transformer-transform-request",
   STAGE = "REQ_TRANSFORMATION",
-  }
+}
 
 local FILTER_OUTPUT_SCHEMA = {
   transformed = "boolean",

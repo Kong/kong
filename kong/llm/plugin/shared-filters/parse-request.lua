@@ -25,7 +25,7 @@ function _M:run(conf)
     return true
   end
 
-  -- record the request header very early, otherwise kong.serivce.request.set_header will polute it
+  -- record the request header very early, otherwise kong.serivce.request.set_header will pollute it
   -- and only run this once, this function may be called multiple times by balancer
   if get_global_ctx("accept_gzip") == nil then
     set_global_ctx("accept_gzip", not not (kong.request.get_header("Accept-Encoding") or ""):match("%f[%a]gzip%f[%A]"))

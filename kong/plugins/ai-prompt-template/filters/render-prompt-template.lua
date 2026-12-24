@@ -7,7 +7,7 @@ local type = type
 local _M = {
   NAME = "render-prompt-template",
   STAGE = "REQ_TRANSFORMATION",
-  }
+}
 
 local FILTER_OUTPUT_SCHEMA = {
   transformed = "boolean",
