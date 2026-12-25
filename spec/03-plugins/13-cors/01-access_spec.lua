@@ -786,6 +786,20 @@ hybrid_helper.run_for_each_deploy({}, function(helpers, strategy, deploy, rpc, r
         assert.is_nil(res.headers["Access-Control-Allow-Origin"])
       end)
 
+      it("does not send credentials header when origin does not match", function()
+        local res = assert(proxy_client:send {
+          method  = "OPTIONS",
+          headers = {
+            ["Host"] = "cors12.test",
+            ["Origin"] = "disallowed-domain.test",
+            ["Access-Control-Request-Method"] = "GET",
+          }
+        })
+        assert.res_status(200, res)
+        assert.is_nil(res.headers["Access-Control-Allow-Origin"])
+        assert.is_nil(res.headers["Access-Control-Allow-Credentials"])
+      end)
+
       it("support private-network", function()
         local res = assert(proxy_client:send {
           method  = "OPTIONS",
@@ -1149,6 +1163,7 @@ hybrid_helper.run_for_each_deploy({}, function(helpers, strategy, deploy, rpc, r
           query = ngx.encode_args({
             ["Response-Header"] = "is-added",
             ["Access-Control-Allow-Origin"] = "*",
+            ["Access-Control-Allow-Credentials"] = "true",
           }),
           headers = {
             ["Host"]   = "cors12.test",
@@ -1161,7 +1176,7 @@ hybrid_helper.run_for_each_deploy({}, function(helpers, strategy, deploy, rpc, r
 
         assert.equal("is-added", res.headers["Response-Header"])
         assert.equal(nil, res.headers["Access-Control-Allow-Origin"])
-        assert.equal("true", res.headers["Access-Control-Allow-Credentials"])
+        assert.is_nil(res.headers["Access-Control-Allow-Credentials"])
         assert.equal("disallowed-domain.test", json.headers["origin"])
       end)
 
