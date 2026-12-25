@@ -138,4 +138,31 @@ describe("Plugin: prometheus (unit)", function()
     assert.truthy(str:find([[kong_user{name="\"quote"} 6]], 1, true))
   end)
 
+  it("keeps each histogram's buckets, count and sum together", function()
+    local prom = prometheus.init("metrics", "kong_")
+    local h = prom:histogram("duration", nil, {"route"}, {2, 10})
+    h:observe(1, {"b"})
+    h:observe(2, {"a"})
+
+    local samples = {}
+    prom:metric_data(function(chunk)
+      for line in chunk:gmatch("[^\n]+") do
+        if line:find("^kong_duration_") then
+          samples[#samples + 1] = line
+        end
+      end
+    end)
+
+    assert.equal([[kong_duration_bucket{route="a",le="2"} 1
+kong_duration_bucket{route="a",le="10"} 1
+kong_duration_bucket{route="a",le="+Inf"} 1
+kong_duration_count{route="a"} 1
+kong_duration_sum{route="a"} 2
+kong_duration_bucket{route="b",le="2"} 1
+kong_duration_bucket{route="b",le="10"} 1
+kong_duration_bucket{route="b",le="+Inf"} 1
+kong_duration_count{route="b"} 1
+kong_duration_sum{route="b"} 1]], table.concat(samples, "\n"))
+  end)
+
 end)
