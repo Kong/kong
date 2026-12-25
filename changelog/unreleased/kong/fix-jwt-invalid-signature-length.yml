@@ -1,0 +1,6 @@
+message: >
+  **jwt**: Fixed an issue where a token whose signature had an invalid length
+  for the ES256, ES384, ES512, PS256, PS384 or PS512 algorithm caused a 500 error
+  instead of a 401 `Invalid signature` response.
+type: bugfix
+scope: Plugin
