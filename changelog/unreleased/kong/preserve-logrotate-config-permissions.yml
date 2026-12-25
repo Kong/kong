@@ -1,0 +1,4 @@
+message: Preserve the package-assigned owner and permissions of the logrotate
+  configuration during package installation.
+type: bugfix
+scope: Core

@@ -9,7 +9,6 @@ create_user() {
   useradd -g kong -s /bin/sh -c "Kong default user" kong
 
   FILES=""
-  FILES="${FILES} /etc/kong/"
   FILES="${FILES} /usr/local/bin/json2lua"
   FILES="${FILES} /usr/local/bin/kong"
   FILES="${FILES} /usr/local/bin/lapis"
@@ -24,6 +23,13 @@ create_user() {
   FILES="${FILES} /usr/local/lib/luarocks/"
   FILES="${FILES} /usr/local/openresty/"
   FILES="${FILES} /usr/local/share/lua/"
+
+  # Keep the logrotate configuration's package-assigned owner and mode.
+  # It must not become writable by the Kong user or group.
+  find /etc/kong -path /etc/kong/kong.logrotate -prune -o \
+    -exec chown -h kong:kong {} +
+  find /etc/kong -path /etc/kong/kong.logrotate -prune -o \
+    ! -type l -exec chmod g=u {} +
 
   for FILE in ${FILES}; do
     chown -R kong:kong ${FILE}
