@@ -5,7 +5,7 @@ local ai_plugin_ctx = require("kong.llm.plugin.ctx")
 local _M = {
   NAME = "guard-prompt",
   STAGE = "REQ_TRANSFORMATION",
-  }
+}
 
 local FILTER_OUTPUT_SCHEMA = {
   guarded = "boolean",
