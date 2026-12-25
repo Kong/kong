@@ -1278,6 +1278,133 @@ describe(PLUGIN_NAME .. ": (unit)", function()
         arguments = "{\"product_name\":\"NewPhone\"}"
       })
     end)
+
+    it("transforms gemini response with text followed by functionCall", function()
+      local mixed_response = {
+        candidates = { {
+          content = {
+            role = "model",
+            parts = {
+              { text = "Let me check that for you." },
+              {
+                functionCall = {
+                  name = "sql_execute",
+                  args = {
+                    product_name = "NewPhone",
+                  },
+                },
+              },
+            },
+          },
+          finishReason = "STOP",
+        } },
+      }
+
+      local res, err = gemini_driver._from_gemini_chat_openai(mixed_response, { name = "gemini-pro" }, "llm/v1/chat")
+      assert.is_nil(err)
+      assert.not_nil(res)
+
+      res = cjson.decode(res)
+      assert.same("chat.completion", res.object)
+      assert.same("gemini-pro", res.model)
+      assert.same("tool_calls", res.choices[1].finish_reason)
+      assert.same("assistant", res.choices[1].message.role)
+      assert.same("Let me check that for you.", res.choices[1].message.content)
+      assert.same({
+        {
+          type = "function",
+          ['function'] = {
+            name = "sql_execute",
+            arguments = "{\"product_name\":\"NewPhone\"}",
+          },
+        },
+      }, res.choices[1].message.tool_calls)
+    end)
+
+    it("transforms gemini response with functionCall followed by text", function()
+      local mixed_response = {
+        candidates = { {
+          content = {
+            role = "model",
+            parts = {
+              {
+                functionCall = {
+                  name = "sql_execute",
+                  args = {
+                    product_name = "NewPhone",
+                  },
+                },
+              },
+              { text = "Checking inventory now." },
+            },
+          },
+          finishReason = "STOP",
+        } },
+      }
+
+      local res, err = gemini_driver._from_gemini_chat_openai(mixed_response, { name = "gemini-pro" }, "llm/v1/chat")
+      assert.is_nil(err)
+      assert.not_nil(res)
+
+      res = cjson.decode(res)
+      assert.same("chat.completion", res.object)
+      assert.same("gemini-pro", res.model)
+      assert.same("tool_calls", res.choices[1].finish_reason)
+      assert.same("assistant", res.choices[1].message.role)
+      assert.same("Checking inventory now.", res.choices[1].message.content)
+      assert.same({
+        {
+          type = "function",
+          ['function'] = {
+            name = "sql_execute",
+            arguments = "{\"product_name\":\"NewPhone\"}",
+          },
+        },
+      }, res.choices[1].message.tool_calls)
+    end)
+
+    it("transforms gemini stream event with mixed text and functionCall", function()
+      local mixed_event = {
+        candidates = { {
+          content = {
+            role = "model",
+            parts = {
+              { text = "Calling tool..." },
+              {
+                functionCall = {
+                  name = "sql_execute",
+                  args = {
+                    product_name = "NewPhone",
+                  },
+                },
+              },
+            },
+          },
+          finishReason = "STOP",
+        } },
+      }
+
+      local res, err = gemini_driver.from_format(
+        { data = cjson.encode(mixed_event) },
+        { name = "gemini-pro", provider = "gemini" },
+        "stream/llm/v1/chat"
+      )
+      assert.is_nil(err)
+      assert.not_nil(res)
+
+      res = cjson.decode(res)
+      assert.same("assistant", res.choices[1].delta.role)
+      assert.same("Calling tool...", res.choices[1].delta.content)
+      assert.same({
+        {
+          type = "function",
+          ['function'] = {
+            name = "sql_execute",
+            arguments = "{\"product_name\":\"NewPhone\"}",
+          },
+        },
+      }, res.choices[1].delta.tool_calls)
+    end)
   end)
 
   describe("bedrock tools", function()
@@ -2173,6 +2300,133 @@ describe(PLUGIN_NAME .. ": (unit)", function()
         name = "sql_execute",
         arguments = "{\"product_name\":\"NewPhone\"}"
       })
+    end)
+
+    it("transforms gemini response with text followed by functionCall", function()
+      local mixed_response = {
+        candidates = { {
+          content = {
+            role = "model",
+            parts = {
+              { text = "Let me check that for you." },
+              {
+                functionCall = {
+                  name = "sql_execute",
+                  args = {
+                    product_name = "NewPhone",
+                  },
+                },
+              },
+            },
+          },
+          finishReason = "STOP",
+        } },
+      }
+
+      local res, err = gemini_driver._from_gemini_chat_openai(mixed_response, { name = "gemini-pro" }, "llm/v1/chat")
+      assert.is_nil(err)
+      assert.not_nil(res)
+
+      res = cjson.decode(res)
+      assert.same("chat.completion", res.object)
+      assert.same("gemini-pro", res.model)
+      assert.same("tool_calls", res.choices[1].finish_reason)
+      assert.same("assistant", res.choices[1].message.role)
+      assert.same("Let me check that for you.", res.choices[1].message.content)
+      assert.same({
+        {
+          type = "function",
+          ['function'] = {
+            name = "sql_execute",
+            arguments = "{\"product_name\":\"NewPhone\"}",
+          },
+        },
+      }, res.choices[1].message.tool_calls)
+    end)
+
+    it("transforms gemini response with functionCall followed by text", function()
+      local mixed_response = {
+        candidates = { {
+          content = {
+            role = "model",
+            parts = {
+              {
+                functionCall = {
+                  name = "sql_execute",
+                  args = {
+                    product_name = "NewPhone",
+                  },
+                },
+              },
+              { text = "Checking inventory now." },
+            },
+          },
+          finishReason = "STOP",
+        } },
+      }
+
+      local res, err = gemini_driver._from_gemini_chat_openai(mixed_response, { name = "gemini-pro" }, "llm/v1/chat")
+      assert.is_nil(err)
+      assert.not_nil(res)
+
+      res = cjson.decode(res)
+      assert.same("chat.completion", res.object)
+      assert.same("gemini-pro", res.model)
+      assert.same("tool_calls", res.choices[1].finish_reason)
+      assert.same("assistant", res.choices[1].message.role)
+      assert.same("Checking inventory now.", res.choices[1].message.content)
+      assert.same({
+        {
+          type = "function",
+          ['function'] = {
+            name = "sql_execute",
+            arguments = "{\"product_name\":\"NewPhone\"}",
+          },
+        },
+      }, res.choices[1].message.tool_calls)
+    end)
+
+    it("transforms gemini stream event with mixed text and functionCall", function()
+      local mixed_event = {
+        candidates = { {
+          content = {
+            role = "model",
+            parts = {
+              { text = "Calling tool..." },
+              {
+                functionCall = {
+                  name = "sql_execute",
+                  args = {
+                    product_name = "NewPhone",
+                  },
+                },
+              },
+            },
+          },
+          finishReason = "STOP",
+        } },
+      }
+
+      local res, err = gemini_driver.from_format(
+        { data = cjson.encode(mixed_event) },
+        { name = "gemini-pro", provider = "gemini" },
+        "stream/llm/v1/chat"
+      )
+      assert.is_nil(err)
+      assert.not_nil(res)
+
+      res = cjson.decode(res)
+      assert.same("assistant", res.choices[1].delta.role)
+      assert.same("Calling tool...", res.choices[1].delta.content)
+      assert.same({
+        {
+          type = "function",
+          ['function'] = {
+            name = "sql_execute",
+            arguments = "{\"product_name\":\"NewPhone\"}",
+          },
+        },
+      }, res.choices[1].delta.tool_calls)
     end)
   end)
 
