@@ -246,4 +246,127 @@ describe("Plugin: rate-limiting (policies)", function()
       end)
     end
   end
+
+  describe("redis sync_rate TTL", function()
+    local identifier = uuid()
+    local red = require "resty.redis"
+
+    local function connect_redis(conf)
+      local client = assert(red:new())
+      client:set_timeout(1000)
+      assert(client:connect(conf.redis.host, conf.redis.port))
+      return client
+    end
+
+    before_each(function()
+      local client = connect_redis({
+        redis = {
+          host = helpers.redis_host,
+          port = helpers.redis_port,
+        },
+      })
+      client:flushall()
+      client:close()
+    end)
+
+    it("sets window-bounded TTL in seconds when sync_to_redis recreates an expired key", function()
+      local sync_rate = 0.5
+      local conf = {
+        route_id = uuid(),
+        service_id = uuid(),
+        redis = {
+          host = helpers.redis_host,
+          port = helpers.redis_port,
+          database = 0,
+        },
+        sync_rate = sync_rate,
+      }
+
+      if ngx.time() % 3600 >= 3598 then
+        ngx.sleep(2)
+      end
+
+      local current_timestamp = ngx.time() * 1000
+      local periods = timestamp.get_timestamps(current_timestamp)
+      local cache_key = get_local_key(conf, identifier, "hour", periods.hour)
+
+      assert.equal(0, assert(policies.redis.usage(conf, identifier, "hour", current_timestamp)))
+      assert(policies.redis.increment(conf, { hour = 10 }, identifier, current_timestamp, 2))
+
+      -- Simulate the Redis key expiring before sync_to_redis runs
+      local client = connect_redis(conf)
+      assert(client:del(cache_key))
+      client:close()
+
+      ngx.sleep(sync_rate + 0.3)
+
+      client = connect_redis(conf)
+      local ttl = assert(client:ttl(cache_key))
+      client:close()
+
+      assert.is_true(ttl > 0 and ttl <= 3600,
+        "expected Redis TTL in (0, 3600] seconds, got: " .. tostring(ttl))
+    end)
+
+    it("sets valid TTL when increment runs without a prior usage call", function()
+      local sync_rate = 0.5
+      local conf = {
+        route_id = uuid(),
+        service_id = uuid(),
+        redis = {
+          host = helpers.redis_host,
+          port = helpers.redis_port,
+          database = 0,
+        },
+        sync_rate = sync_rate,
+      }
+
+      if ngx.time() % 3600 >= 3598 then
+        ngx.sleep(2)
+      end
+
+      local current_timestamp = ngx.time() * 1000
+      local periods = timestamp.get_timestamps(current_timestamp)
+      local cache_key = get_local_key(conf, identifier, "hour", periods.hour)
+
+      assert(policies.redis.increment(conf, { hour = 10 }, identifier, current_timestamp, 1))
+      ngx.sleep(sync_rate + 0.3)
+
+      local client = connect_redis(conf)
+      local ttl = assert(client:ttl(cache_key))
+      client:close()
+
+      assert.is_true(ttl > 0 and ttl <= 3600,
+        "expected Redis TTL in (0, 3600] seconds, got: " .. tostring(ttl))
+    end)
+
+    it("does not leave stale keys when sync_rate exceeds the period window", function()
+      local sync_rate = 1.2
+      local conf = {
+        route_id = uuid(),
+        service_id = uuid(),
+        redis = {
+          host = helpers.redis_host,
+          port = helpers.redis_port,
+          database = 0,
+        },
+        sync_rate = sync_rate,
+      }
+
+      local current_timestamp = ngx.time() * 1000
+      local periods = timestamp.get_timestamps(current_timestamp)
+      local cache_key = get_local_key(conf, identifier, "second", periods.second)
+
+      assert.equal(0, assert(policies.redis.usage(conf, identifier, "second", current_timestamp)))
+      assert(policies.redis.increment(conf, { second = 10 }, identifier, current_timestamp, 1))
+
+      ngx.sleep(sync_rate + 0.4)
+
+      local client = connect_redis(conf)
+      local ttl = assert(client:ttl(cache_key))
+      client:close()
+
+      assert.equal(-2, ttl)
+    end)
+  end)
 end)
