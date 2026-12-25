@@ -697,6 +697,17 @@ local function new(self)
       return nil, "vault " .. name .. " requires a license to be used"
     end
 
+    -- Allow strategies to opt into an allowlist of config fields that may be
+    -- overridden via reference query parameters.
+    local reference_config = strategy.reference_config
+    if reference_config and parsed_reference.config then
+      for field in pairs(parsed_reference.config) do
+        if not reference_config[field] then
+          return nil, "vault " .. name .. " does not allow references to override config field '" .. field .. "'"
+        end
+      end
+    end
+
     local config, config_hash = get_vault_config_and_hash(name, schema, base_config, parsed_reference.config)
     local cache_key = build_cache_key(reference, config_hash)
 

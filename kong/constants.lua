@@ -59,6 +59,7 @@ for _, plugin in ipairs(deprecated_plugins) do
 end
 
 local vaults = {
+  "akeyless",
   "env",
 }
 
