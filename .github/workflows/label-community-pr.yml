@@ -20,17 +20,29 @@ jobs:
           egress-policy: audit
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.KONG_OSS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.KONG_OSS_APP_SECRET }}
+          owner: Kong
+          permission-members: read
+
       - name: Label Community PR
         env:
-          GH_TOKEN: ${{ secrets.COMMUNITY_PRS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          ORG_TOKEN: ${{ steps.app-token.outputs.token }}
           LABEL: "author/community"
           BOTS: "team-gateway-bot app/dependabot"
         run: |
           set +e
+          members=`GH_TOKEN="$ORG_TOKEN" gh api orgs/Kong/members --paginate -q '.[].login'` || exit 1
           for id in `gh pr list -S 'draft:false' -s 'open'|awk '{print $1}'`
           do
             name=`gh pr view $id --json author -q '.author.login'`
-            ret=`gh api orgs/Kong/members --paginate -q '.[].login'|grep "^${name}$"`
+            ret=`echo "$members"|grep "^${name}$"`
             if [[ -z $ret && ! "${BOTS[@]}" =~ $name ]]; then
               gh pr edit $id --add-label "${{ env.LABEL }}"
             else
