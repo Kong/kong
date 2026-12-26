@@ -139,11 +139,16 @@ local function export_from_db_impl(emitter, skip_ws, skip_disabled_entities, exp
     sync_version = get_latest_version()
   end
 
-  emitter:emit_toplevel({
+  local emitted
+  emitted, err = emitter:emit_toplevel({
     _format_version = "3.0",
     _transform = false,
     _sync_version = sync_version, -- only used by sync emitter, DP doesn't care about this
   })
+  if emitted == false then
+    end_transaction(db)
+    return nil, err
+  end
 
   local disabled_services = {}
   local disabled_routes = {}
@@ -200,7 +205,11 @@ local function export_from_db_impl(emitter, skip_ws, skip_disabled_entities, exp
           end
         end
 
-        emitter:emit_entity(name, row)
+        emitted, err = emitter:emit_entity(name, row)
+        if emitted == false then
+          end_transaction(db)
+          return nil, err
+        end
       end
       ::skip_emit::
     end
@@ -214,18 +223,42 @@ local function export_from_db_impl(emitter, skip_ws, skip_disabled_entities, exp
 end
 
 
+local function write_yaml(fd, yaml, err)
+  if not yaml then
+    return false, err or "failed encoding declarative configuration"
+  end
+
+  local ok, write_err = fd:write(yaml)
+  -- Memory-backed writers may return nothing on success.
+  if ok == false or (ok == nil and write_err ~= nil) then
+    return false, write_err or "failed writing declarative configuration"
+  end
+
+  return true
+end
+
+
 local fd_emitter = {
   emit_toplevel = function(self, tbl)
-    self.fd:write(to_yaml_string(tbl))
+    return write_yaml(self.fd, to_yaml_string(tbl))
   end,
 
   emit_entity = function(self, entity_name, entity_data)
-    local yaml = to_yaml_string({ [entity_name] = { entity_data } })
+    local yaml, err = to_yaml_string({ [entity_name] = { entity_data } })
+    if not yaml then
+      return false, err or "failed encoding declarative configuration"
+    end
+
     if entity_name == self.current_entity then
       yaml = assert(yaml:match(REMOVE_FIRST_LINE_PATTERN))
     end
-    self.fd:write(yaml)
+    local ok
+    ok, err = write_yaml(self.fd, yaml)
+    if not ok then
+      return false, err
+    end
     self.current_entity = entity_name
+    return true
   end,
 
   done = function()
