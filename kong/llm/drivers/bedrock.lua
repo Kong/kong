@@ -7,6 +7,7 @@ local ai_shared = require("kong.llm.drivers.shared")
 local socket_url = require("socket.url")
 local string_gsub = string.gsub
 local table_insert = table.insert
+local table_concat = table.concat
 local signer = require("resty.aws.request.sign")
 local ai_plugin_ctx = require("kong.llm.plugin.ctx")
 --
@@ -91,6 +92,29 @@ local function to_tools(in_tools)
   end
 
   return out_tools
+end
+
+--- Extracts and concatenates text blocks from a Bedrock Converse message content array.
+-- @param content table|nil Array of Bedrock content blocks.
+-- @return string|nil Concatenated text content, or nil if no text blocks are present.
+local function extract_text_from_content(content)
+  if not content then
+    return nil
+  end
+
+  local texts
+  for _, block in ipairs(content) do
+    if type(block) == "table" and type(block.text) == "string" then
+      texts = texts or {}
+      texts[#texts + 1] = block.text
+    end
+  end
+
+  if texts then
+    return table_concat(texts, "\n")
+  end
+
+  return nil
 end
 
 local function from_tool_call_response(content)
@@ -426,7 +450,7 @@ local function from_bedrock_chat_openai(response, model_info, route_type)
       index = 0,
       message = {
         role = "assistant",
-        content = response.output.message.content[1].text,  -- may be nil
+        content = extract_text_from_content(response.output.message.content),
         tool_calls = from_tool_call_response(response.output.message.content),
       },
       finish_reason = _OPENAI_STOP_REASON_MAPPING[response.stopReason] or "stop",
