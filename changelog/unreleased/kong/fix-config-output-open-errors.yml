@@ -1,0 +1,3 @@
+message: "Fixed the config init and db_export commands reporting success when the destination file could not be opened."
+type: bugfix
+scope: Core

@@ -18,7 +18,7 @@ local function db_export(filename, conf)
 
   local fd, err = io.open(filename, "w")
   if not fd then
-    return nil, err
+    error(err)
   end
 
   local ok, err = declarative.export_from_db(fd)
@@ -36,7 +36,7 @@ local function generate_init(filename)
   if pl_file.access_time(filename) then
     error(filename .. " already exists.\nWill not overwrite it.")
   end
-  pl_file.write(filename, kong_yml)
+  assert(pl_file.write(filename, kong_yml))
 end
 
 
