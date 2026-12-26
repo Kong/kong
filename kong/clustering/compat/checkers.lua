@@ -21,6 +21,9 @@ do
   end
 
   local _AI_PROVIDERS_ADDED = {
+    [3010000000] = {
+      "oci",
+    },
     [3009000000] = {
       "huggingface",
     },
@@ -46,7 +49,60 @@ do
   end
 end
 
+-- the auth fields of the OCI provider, which a data plane older than 3.10 does not know
+local _OCI_AUTH_FIELDS = {
+  "oci_auth_type", "oci_tenancy_id", "oci_user_id", "oci_fingerprint",
+  "oci_private_key", "oci_private_key_file", "oci_security_token_file",
+}
+
 local compatible_checkers = {
+  { 3010000000, --[[ 3.10.0.0 ]]
+    function (config_table, dp_version, log_suffix)
+      local has_update
+      for _, plugin in ipairs(config_table.plugins or {}) do
+        local llm
+        if plugin.name == 'ai-proxy' then
+          llm = plugin.config
+
+        elseif plugin.name == 'ai-request-transformer' or plugin.name == 'ai-response-transformer' then
+          llm = plugin.config.llm
+        end
+
+        if llm then
+          if _AI_PROVIDER_INCOMPATIBLE(llm.model.provider, 3010000000) then
+            log_warn_message('configures ' .. plugin.name .. ' plugin with' ..
+            ' "openai preserve mode", because ' .. llm.model.provider .. ' provider ' ..
+            ' is not supported in this release',
+            dp_version, log_suffix)
+
+            llm.model.provider = "openai"
+            if plugin.name == 'ai-proxy' then
+              llm.route_type = "preserve"
+            end
+
+            has_update = true
+          end
+
+          -- Remove provider-specific options and auth for oci
+          if llm.model.options and llm.model.options.oci then
+            llm.model.options.oci = nil
+            has_update = true
+          end
+
+          if llm.auth then
+            for _, field in ipairs(_OCI_AUTH_FIELDS) do
+              if llm.auth[field] ~= nil then
+                llm.auth[field] = nil
+                has_update = true
+              end
+            end
+          end
+        end
+      end
+
+      return has_update
+    end
+  },
   { 3009000000, --[[ 3.9.0.0 ]]
     function (config_table, dp_version, log_suffix)
       local has_update
