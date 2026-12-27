@@ -1,0 +1,3 @@
+message: "Fixed declarative configuration exports reporting success after output write or close errors."
+type: bugfix
+scope: Core

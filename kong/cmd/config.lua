@@ -22,11 +22,13 @@ local function db_export(filename, conf)
   end
 
   local ok, err = declarative.export_from_db(fd)
+  local closed, close_err = fd:close()
   if not ok then
     error(err)
   end
-
-  fd:close()
+  if not closed then
+    error(close_err)
+  end
 
   os.exit(0)
 end

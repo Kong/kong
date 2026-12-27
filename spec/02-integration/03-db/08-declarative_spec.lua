@@ -423,6 +423,45 @@ for _, strategy in helpers.each_strategy() do
         assert.equals(basicauth_hashed_credential_def.password, bac2.password)
       end)
 
+      it("stops and reports output write errors", function()
+        local writes = 0
+        local counter = {
+          write = function()
+            writes = writes + 1
+          end,
+        }
+        assert(declarative.export_from_db(counter))
+        assert(writes > 1)
+
+        local fail_at = { 1, 2, writes }
+        for _, n in ipairs(fail_at) do
+          local calls = 0
+          local sink = {
+            write = function()
+              calls = calls + 1
+              if calls == n then
+                return nil, "simulated export write error"
+              end
+              return true
+            end,
+          }
+
+          local ok, err = declarative.export_from_db(sink)
+          assert.is_nil(ok)
+          assert.equals("simulated export write error", err)
+          assert.equals(n, calls)
+        end
+
+        -- A subsequent export must still succeed, including for PostgreSQL.
+        local completed = 0
+        assert(declarative.export_from_db({
+          write = function()
+            completed = completed + 1
+          end,
+        }))
+        assert.equals(writes, completed)
+      end)
+
       it('exports from db without disabled services, and associated routes and plugins, skip_disabled_services=true', function ()
         local fake_file = {
           buffer = {},
