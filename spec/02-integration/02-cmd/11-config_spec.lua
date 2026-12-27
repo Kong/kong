@@ -733,6 +733,38 @@ describe("kong config", function()
     }))
   end)
 
+  it("config init fails when the output parent does not exist", function()
+    local parent = os.tmpname()
+    os.remove(parent)
+    local filename = parent .. "/kong.yml"
+    assert.is_nil(lfs.attributes(parent))
+
+    local ok, code, _, stderr = helpers.kong_exec(
+      "config init " .. filename, { prefix = helpers.test_conf.prefix }, true)
+    assert.falsy(ok)
+    assert.equal(1, code)
+    assert.matches(filename, stderr, nil, true)
+    assert.matches("No such file or directory", stderr, nil, true)
+    assert.is_nil(lfs.attributes(filename))
+  end)
+
+
+  it("#db config db_export fails when the output parent does not exist", function()
+    local parent = os.tmpname()
+    os.remove(parent)
+    local filename = parent .. "/kong.yml"
+    assert.is_nil(lfs.attributes(parent))
+
+    local ok, code, _, stderr = helpers.kong_exec(
+      "config db_export " .. filename, { prefix = helpers.test_conf.prefix }, true)
+    assert.falsy(ok)
+    assert.equal(1, code)
+    assert.matches(filename, stderr, nil, true)
+    assert.matches("No such file or directory", stderr, nil, true)
+    assert.is_nil(lfs.attributes(filename))
+  end)
+
+
   it("config init can take an argument", function()
     local tmpname = os.tmpname() .. ".yml"
     finally(function()
