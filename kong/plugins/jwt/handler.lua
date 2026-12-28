@@ -18,6 +18,9 @@ local JwtHandler = {
   PRIORITY = 1450,
 }
 
+local function escape_pcre(str)
+  return (ngx.re.gsub(str, "([.^$*+?()\\[\\]{}\\\\|-])", "\\\\$1", "jo"))
+end
 
 --- Retrieve a JWT in a request.
 -- Checks for the JWT in URI parameters, then in cookies, and finally
@@ -44,36 +47,58 @@ local function retrieve_tokens(conf)
     end
   end
 
-  local var = ngx.var
-  for _, v in ipairs(conf.cookie_names) do
-    local cookie = var["cookie_" .. v]
-    if cookie and cookie ~= "" then
-      token_set[cookie] = true
+  local request_headers = kong.request.get_headers()
+  if #conf.cookie_names > 0 then
+    local cookie_header = request_headers["cookie"]
+    if cookie_header then
+      local combined_cookies = type(cookie_header) == "table"
+                               and table.concat(cookie_header, "; ")
+                               or cookie_header
+
+      for _, v in ipairs(conf.cookie_names) do
+        local pattern = "(?:^|;\\s*)" .. escape_pcre(v) .. "=([^;]*)"
+        local iterator, iter_err = re_gmatch(combined_cookies, pattern, "jo")
+        if not iterator then
+          kong.log.err(iter_err)
+        else
+          for m, err in iterator do
+            if err then
+              kong.log.err(err)
+              break
+            end
+            if m and m[1] and m[1] ~= "" then
+              token_set[m[1]] = true
+            end
+          end
+        end
+      end
     end
   end
 
-  local request_headers = kong.request.get_headers()
   for _, v in ipairs(conf.header_names) do
     local token_header = request_headers[v]
     if token_header then
-      if type(token_header) == "table" then
-        token_header = token_header[1]
-      end
-      local iterator, iter_err = re_gmatch(token_header, "\\s*[Bb]earer\\s+(.+)", "jo")
-      if not iterator then
-        kong.log.err(iter_err)
-        break
-      end
+      local header_values = type(token_header) == "table"
+                            and token_header
+                            or { token_header }
 
-      local m, err = iterator()
-      if err then
-        kong.log.err(err)
-        break
-      end
+      for _, header_val in ipairs(header_values) do
+        local iterator, iter_err = re_gmatch(header_val, "\\s*[Bb]earer\\s+(.+)", "jo")
+        if not iterator then
+          kong.log.err(iter_err)
+          break
+        end
 
-      if m and #m > 0 then
-        if m[1] ~= "" then
-          token_set[m[1]] = true
+        local m, err = iterator()
+        if err then
+          kong.log.err(err)
+          break
+        end
+
+        if m and #m > 0 then
+          if m[1] ~= "" then
+            token_set[m[1]] = true
+          end
         end
       end
     end
