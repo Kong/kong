@@ -1,0 +1,3 @@
+message: "**jwt**: prevent token smuggling via duplicate cookies or headers"
+type: bugfix
+scope: Plugin

@@ -472,6 +472,57 @@ for _, strategy in helpers.each_strategy() do
       end)
     end)
 
+    it("rejects request with multiple Cookie headers containing different tokens for the same cookie_name", function()
+      local res = assert(proxy_client:send {
+        method = "GET",
+        path = "/status/200",
+        headers = {
+          ["Host"] = "jwt-cookie.com",
+          ["Cookie"] = {
+            "access_token=" .. jwt_token,
+            "access_token=" .. forged_jwt_token,
+          },
+        }
+      })
+
+      local body = assert.res_status(401, res)
+      local json = cjson.decode(body)
+      assert.same({ message = "Multiple tokens provided" }, json)
+    end)
+
+    it("rejects request with single Cookie header containing duplicate cookie_name with different tokens", function()
+      local res = assert(proxy_client:send {
+        method = "GET",
+        path = "/status/200",
+        headers = {
+          ["Host"] = "jwt-cookie.com",
+          ["Cookie"] = "access_token=" .. jwt_token .. "; access_token=" .. forged_jwt_token,
+        }
+      })
+
+      local body = assert.res_status(401, res)
+      local json = cjson.decode(body)
+      assert.same({ message = "Multiple tokens provided" }, json)
+    end)
+
+    it("rejects request with multiple Authorization headers containing different tokens", function()
+      local res = assert(proxy_client:send {
+        method = "GET",
+        path = "/status/200",
+        headers = {
+          ["Host"] = "jwt.com",
+          ["Authorization"] = {
+            "Bearer " .. jwt_token,
+            "Bearer " .. forged_jwt_token,
+          },
+        }
+      })
+
+      local body = assert.res_status(401, res)
+      local json = cjson.decode(body)
+      assert.same({ message = "Multiple tokens provided" }, json)
+    end)
+
     describe("HS256", function()
       it("proxies the request with token and consumer headers if it was verified", function()
         PAYLOAD.iss = jwt_secret.key
