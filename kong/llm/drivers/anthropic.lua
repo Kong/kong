@@ -222,14 +222,30 @@ local function delta_to_event(delta, model_info)
   return cjson.encode(data), nil, nil
 end
 
+local function get_prompt_tokens(usage)
+  -- Anthropic reports uncached input, cache reads and cache writes separately.
+  local tokens = usage.input_tokens
+  if type(tokens) ~= "number" then
+    return nil
+  end
+
+  if type(usage.cache_read_input_tokens) == "number" then
+    tokens = tokens + usage.cache_read_input_tokens
+  end
+
+  if type(usage.cache_creation_input_tokens) == "number" then
+    tokens = tokens + usage.cache_creation_input_tokens
+  end
+
+  return tokens
+end
+
 local function start_to_event(event_data, model_info)
   local meta = event_data.message or {}
 
   local metadata = {
-    prompt_tokens = meta.usage
-                    and meta.usage.input_tokens,
-    completion_tokens = meta.usage
-                    and meta.usage.output_tokens,
+    prompt_tokens = meta.usage and get_prompt_tokens(meta.usage),
+    completion_tokens = meta.usage and meta.usage.output_tokens,
     model = meta.model,
     stop_reason = meta.stop_reason,
     stop_sequence = meta.stop_sequence,
@@ -354,11 +370,12 @@ local transformers_from = {
       local usage = response_table.usage
 
       if usage then
+        local prompt_tokens = get_prompt_tokens(usage)
         usage = {
-          prompt_tokens = usage.input_tokens,
+          prompt_tokens = prompt_tokens,
           completion_tokens = usage.output_tokens,
-          total_tokens = usage.input_tokens and usage.output_tokens and
-            usage.input_tokens + usage.output_tokens,
+          total_tokens = prompt_tokens and usage.output_tokens and
+            prompt_tokens + usage.output_tokens,
         }
 
       else

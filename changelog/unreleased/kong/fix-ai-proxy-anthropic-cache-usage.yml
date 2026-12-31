@@ -1,0 +1,5 @@
+message: >
+  **ai-proxy**: Fixed an issue where prompt and total token counts omitted
+  Anthropic prompt cache reads and writes.
+type: bugfix
+scope: Plugin

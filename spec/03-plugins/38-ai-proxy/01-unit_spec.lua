@@ -667,6 +667,65 @@ describe(PLUGIN_NAME .. ": (unit)", function()
     assert.same("request matches multiple LLM request formats", err)
   end)
 
+  describe("Anthropic prompt cache usage", function()
+    local driver = require("kong.llm.drivers.anthropic")
+    local config = FORMATS.anthropic["llm/v1/chat"].config
+
+    local function convert_usage(usage)
+      local response, err = driver.from_format(cjson.encode({
+        content = { { type = "text", text = "Hello." } },
+        usage = usage,
+      }), config, "llm/v1/chat")
+      assert.is_nil(err)
+      return cjson.decode(response).usage
+    end
+
+    for _, case in ipairs({
+      { name = "without cache counters", input = 50, expected = 50 },
+      { name = "with zero counters", input = 50, read = 0, write = 0, expected = 50 },
+      { name = "with a null counter", input = 50, read = cjson.null, write = 128, expected = 178 },
+      { name = "with cache reads", input = 50, read = 4096, expected = 4146 },
+      { name = "with cache writes", input = 50, write = 4096, expected = 4146 },
+      { name = "with both counters", input = 50, read = 1024, write = 3072, expected = 4146 },
+      { name = "with no uncached input", input = 0, read = 4096, write = 0, expected = 4096 },
+    }) do
+      it("counts prompt tokens " .. case.name, function()
+        local usage = convert_usage({
+          input_tokens = case.input,
+          cache_read_input_tokens = case.read,
+          cache_creation_input_tokens = case.write,
+          output_tokens = 3,
+        })
+        assert.same({
+          prompt_tokens = case.expected,
+          completion_tokens = 3,
+          total_tokens = case.expected + 3,
+        }, usage)
+      end)
+    end
+
+    it("does not count the cache creation breakdown twice", function()
+      local usage = convert_usage({
+        input_tokens = 50,
+        cache_creation_input_tokens = 3072,
+        cache_creation = { ephemeral_5m_input_tokens = 1024, ephemeral_1h_input_tokens = 2048 },
+        output_tokens = 3,
+      })
+      assert.equal(3122, usage.prompt_tokens)
+      assert.equal(3125, usage.total_tokens)
+    end)
+
+    it("leaves incomplete counts unset when input_tokens is missing", function()
+      local usage = convert_usage({ cache_read_input_tokens = 32, output_tokens = 3 })
+      assert.same({ completion_tokens = 3 }, usage)
+    end)
+
+    it("leaves incomplete counts unset when output_tokens is missing", function()
+      local usage = convert_usage({ input_tokens = 50, cache_read_input_tokens = 32 })
+      assert.same({ prompt_tokens = 82 }, usage)
+    end)
+  end)
+
   for i, j in pairs(FORMATS) do
 
     describe(i .. " format tests", function()
@@ -873,6 +932,40 @@ describe(PLUGIN_NAME .. ": (unit)", function()
 
     after_each(function()
       ai_shared._set_kong(nil)
+    end)
+
+    it("counts Anthropic prompt cache usage once at message_start", function()
+      local driver = require("kong.llm.drivers.anthropic")
+      local config = FORMATS.anthropic["llm/v1/chat"].config
+      local _, err, start = driver.from_format({
+        event = "message_start",
+        data = cjson.encode({ message = {
+          id = "msg_test",
+          role = "assistant",
+          usage = {
+            input_tokens = 50,
+            cache_read_input_tokens = 1024,
+            cache_creation_input_tokens = 3072,
+            output_tokens = 0,
+          },
+        } }),
+      }, config, "stream/llm/v1/chat")
+      assert.is_nil(err)
+      assert.equal(4146, start.prompt_tokens)
+      assert.equal(0, start.completion_tokens)
+
+      local _, delta_err, delta = driver.from_format({
+        event = "message_delta",
+        data = cjson.encode({ usage = {
+          input_tokens = 50,
+          cache_read_input_tokens = 1024,
+          cache_creation_input_tokens = 3072,
+          output_tokens = 3,
+        } }),
+      }, config, "stream/llm/v1/chat")
+      assert.is_nil(delta_err)
+      assert.is_nil(delta.prompt_tokens)
+      assert.equal(3, delta.completion_tokens)
     end)
 
     it("transforms Gemini type (split into two parts)", function()
