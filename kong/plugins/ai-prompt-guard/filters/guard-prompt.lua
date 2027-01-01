@@ -51,12 +51,38 @@ local execute do
           return nil, bad_format_error
         end
         if v.role == "user" or conf.match_all_roles then
-          if type(v.content) ~= "string" then
+          local content = v.content
+          local collected = false
+
+          if type(content) == "string" then
+            buf:put(content)
+            collected = true
+
+          elseif type(content) == "table" then
+            -- llm_format bedrock/gemini (and OpenAI array content) normalize
+            -- messages[].content into an array of content blocks, e.g.
+            -- { { type = "text", text = "..." } }; inspect the text blocks
+            -- and skip non-text blocks such as images
+            for _, block in ipairs(content) do
+              if type(block) == "table"
+                 and block.type == "text"
+                 and type(block.text) == "string" then
+                buf:put(block.text)
+                buf:put(" ")
+                collected = true
+              end
+            end
+
+          elseif (content == nil or content == ngx.null)
+                 and type(v.tool_calls) == "table" then
+            -- OpenAI assistant tool-call turns carry content = null;
+            -- there is no prompt text to inspect on such a turn
+
+          else
             return nil, bad_format_error
           end
-          buf:put(v.content)
 
-          if just_pick_latest then
+          if just_pick_latest and collected then
             break
           end
 

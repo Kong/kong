@@ -1,0 +1,6 @@
+message: |
+  **ai-prompt-guard**: Fixed the plugin rejecting valid `bedrock`/`gemini` requests whose
+  normalized `messages[].content` is an array of text blocks, and OpenAI assistant
+  tool-call turns with `content: null` when `match_all_roles` is enabled, with HTTP 400.
+type: bugfix
+scope: Plugin

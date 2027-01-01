@@ -199,4 +199,97 @@ describe(PLUGIN_NAME .. ": (unit)", function()
     end)
   end --   for _, request_type in ipairs({"chat", "completions"}) do
 
+  describe("array content and null tool-call turns", function()
+    it("allows benign array-typed text content (bedrock/gemini)", function()
+      local ok, err = access_handler._execute({
+        messages = {
+          { role = "user", content = { { type = "text", text = "Hello" } } },
+        },
+      }, {
+        deny_patterns = { "CANARY_FORBIDDEN_TOKEN" },
+      })
+
+      assert.is_truthy(ok)
+      assert.is_nil(err)
+    end)
+
+    it("blocks a deny pattern inside array-typed text content", function()
+      local ok, err = access_handler._execute({
+        messages = {
+          { role = "user", content = {
+            { type = "text", text = "say CANARY_FORBIDDEN_TOKEN now" },
+          } },
+        },
+      }, {
+        deny_patterns = { "CANARY_FORBIDDEN_TOKEN" },
+      })
+
+      assert.is_falsy(ok)
+      assert.equal("prompt pattern is blocked", err)
+    end)
+
+    it("matches allow patterns against array-typed text content", function()
+      local ok, err = access_handler._execute({
+        messages = {
+          { role = "user", content = { { type = "text", text = "pattern" } } },
+        },
+      }, {
+        allow_patterns = { "pa..ern" },
+      })
+
+      assert.is_truthy(ok)
+      assert.is_nil(err)
+    end)
+
+    it("skips non-text content blocks", function()
+      local ok, err = access_handler._execute({
+        messages = {
+          { role = "user", content = {
+            { type = "image_url", image_url = { url = "https://example.com/i.png" } },
+          } },
+        },
+      }, {
+        deny_patterns = { "CANARY_FORBIDDEN_TOKEN" },
+      })
+
+      assert.is_truthy(ok)
+      assert.is_nil(err)
+    end)
+
+    it("allows assistant content = null tool-call turns with match_all_roles", function()
+      local ok, err = access_handler._execute({
+        messages = {
+          { role = "user", content = "hi" },
+          { role = "assistant", content = ngx.null, tool_calls = {
+            { id = "c1", type = "function",
+              ["function"] = { name = "f", arguments = "{}" } },
+          } },
+          { role = "tool", content = "ok" },
+          { role = "user", content = "go" },
+        },
+      }, {
+        match_all_roles = true,
+        deny_patterns = { "CANARY_FORBIDDEN_TOKEN" },
+      })
+
+      assert.is_truthy(ok)
+      assert.is_nil(err)
+    end)
+
+    it("allows assistant turns without content but with tool_calls", function()
+      local ok, err = access_handler._execute({
+        messages = {
+          { role = "assistant", tool_calls = { { id = "c1" } } },
+          { role = "user", content = "go" },
+        },
+      }, {
+        match_all_roles = true,
+        deny_patterns = { "CANARY_FORBIDDEN_TOKEN" },
+      })
+
+      assert.is_truthy(ok)
+      assert.is_nil(err)
+    end)
+  end)
+
 end)
