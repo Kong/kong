@@ -1,6 +1,7 @@
 local inflate_gzip = require("kong.tools.gzip").inflate_gzip
 local ai_plugin_ctx = require("kong.llm.plugin.ctx")
 local ai_shared = require("kong.llm.drivers.shared")
+local ai_plugin_o11y = require("kong.llm.plugin.observability")
 
 local _M = {
   NAME = "parse-sse-chunk",
@@ -16,6 +17,12 @@ local get_global_ctx, _ = ai_plugin_ctx.get_global_accessors(_M.NAME)
 local _, set_ctx = ai_plugin_ctx.get_namespaced_accesors(_M.NAME, FILTER_OUTPUT_SCHEMA)
 
 local function handle_streaming_frame(conf, chunk, finished)
+
+  -- Only a chunk carrying data counts as the first token. An empty chunk
+  -- is the header flush Nginx sends when response_buffering is off.
+  if type(chunk) == "string" and chunk ~= "" then
+    ai_plugin_o11y.record_ttft_once()
+  end
 
   local content_type = ai_plugin_ctx.get_namespaced_ctx("normalize-response-header", "stream_content_type")
 

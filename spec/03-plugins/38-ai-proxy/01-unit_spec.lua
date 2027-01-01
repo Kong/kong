@@ -2503,4 +2503,32 @@ describe("json_array_iterator", function()
       elements[2]
     )
   end)
+
+  describe("ai observability time to first token", function()
+    local ai_plugin_o11y = require("kong.llm.plugin.observability")
+
+    it("records TTFT once, from the request start", function()
+      ngx.ctx.ai_llm_metrics = nil
+      ngx.ctx.ai_llm_ttft_recorded = nil
+      ngx.update_time()
+      ngx.ctx.ai_llm_request_start_time = ngx.now() - 2
+
+      local ttft = ai_plugin_o11y.record_ttft_once()
+      assert.is_true(ttft >= 1900 and ttft <= 2100)
+      assert.are.equal(ttft, ai_plugin_o11y.metrics_get("llm_ttft_latency"))
+
+      -- a later chunk must not overwrite the first-token time
+      ngx.ctx.ai_llm_request_start_time = ngx.now() - 10
+      assert.are.equal(ttft, ai_plugin_o11y.record_ttft_once())
+    end)
+
+    it("does not record without a request start", function()
+      ngx.ctx.ai_llm_metrics = nil
+      ngx.ctx.ai_llm_ttft_recorded = nil
+      ngx.ctx.ai_llm_request_start_time = nil
+
+      assert.are.equal(0, ai_plugin_o11y.record_ttft_once())
+      assert.are.equal(0, ai_plugin_o11y.metrics_get("llm_ttft_latency"))
+    end)
+  end)
 end)

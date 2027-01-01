@@ -1,0 +1,9 @@
+message: |
+  **ai-proxy**: Fixed time to first token being recorded when the upstream
+  response headers arrive instead of when the first token arrives, when
+  `response_buffering` is disabled. The empty flush buffer sent with the
+  headers no longer counts as the first token, and
+  `ai.<plugin>.usage.time_to_first_token` is now reported in the log
+  serializer.
+type: bugfix
+scope: Plugin
