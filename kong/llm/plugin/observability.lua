@@ -8,6 +8,7 @@ local _M = {
 -- global metrics
 local metrics_schema = {
   llm_tpot_latency = true,
+  llm_ttft_latency = true,
   llm_e2e_latency = true,
   llm_prompt_tokens_count = true,
   llm_completion_tokens_count = true,
@@ -93,6 +94,28 @@ function _M.record_request_start()
 
   return true
 end
+
+-- Record time to first token, once. Callers must only invoke this for a
+-- chunk that carries data: with response_buffering off, Nginx flushes an
+-- empty buffer with the response headers, and recording then would report
+-- the header round-trip instead of the first token (see #15051).
+function _M.record_ttft_once()
+  if ngx.ctx.ai_llm_ttft_recorded then
+    return _M.metrics_get("llm_ttft_latency")
+  end
+
+  local start = ngx.ctx.ai_llm_request_start_time
+  if not start then
+    return 0
+  end
+
+  ngx.update_time()
+  local ttft = math.floor((ngx.now() - start) * 1000)
+  ngx.ctx.ai_llm_ttft_recorded = true
+  _M.metrics_set("llm_ttft_latency", ttft)
+  return ttft
+end
+
 
 function _M.record_request_end()
   local start = ngx.ctx.ai_llm_request_start_time
