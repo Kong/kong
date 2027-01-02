@@ -1,0 +1,3 @@
+message: "Fixed an issue where a plugin queue with `max_bytes` set could permanently stop sending entries after dropping old entries."
+type: bugfix
+scope: Core

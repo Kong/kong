@@ -482,6 +482,64 @@ describe("plugin queue", function()
     assert.equal("666666", processed[1])
   end)
 
+  it("keeps processing after dropping entries in a phase that cannot wait on a semaphore", function()
+    local semaphore = require "ngx.semaphore"
+    local real_wait = semaphore.wait
+    local name = "drop-without-semaphore-wait"
+    local healthy = false
+    local delivered = {}
+
+    local function enqueue(entry)
+      semaphore.wait = function()
+        return nil, "API disabled in the context of log_by_lua*"
+      end
+      local pok, ok, err = pcall(Queue.enqueue,
+        queue_conf({
+          name = name,
+          max_batch_size = 4,
+          max_coalescing_delay = 0.1,
+          max_bytes = 10,
+          max_retry_time = 0.2,
+          initial_retry_delay = 0.01,
+          max_retry_delay = 0.05,
+        }),
+        function(_, entries)
+          if not healthy then
+            return nil, "log server unavailable"
+          end
+          for _, value in ipairs(entries) do
+            delivered[value] = true
+          end
+          return true
+        end,
+        nil,
+        entry
+      )
+      semaphore.wait = real_wait
+      assert(pok, ok)
+      assert(ok, err)
+    end
+
+    finally(function()
+      semaphore.wait = real_wait
+    end)
+
+    for _ = 1, 50 do
+      enqueue("x")
+    end
+    assert.match_re(log_messages, "ERR .*byte capacity exceeded, 1 queue entries were dropped")
+
+    healthy = true
+    helpers.wait_until(function()
+      return not Queue.exists(name)
+    end, 5)
+
+    enqueue("after")
+    helpers.wait_until(function()
+      return delivered.after
+    end, 5)
+  end)
+
   it("warns about improper max_bytes setting", function()
     local function enqueue(entry)
       Queue.enqueue(
