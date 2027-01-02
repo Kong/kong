@@ -555,7 +555,8 @@ function _M.configure_request(conf, identity)
   -- URL's own, not the client's
   kong.service.request.set_raw_query(parsed_url.query or "")
   kong.service.request.set_scheme(parsed_url.scheme)
-  kong.service.set_target(parsed_url.host, (tonumber(parsed_url.port) or 443))
+  kong.service.set_target(parsed_url.host,
+    tonumber(parsed_url.port) or (parsed_url.scheme == "http" and 80 or 443))
 
   if identity then
     -- sign what is sent: the body as the plugin wrote it. A body that was
