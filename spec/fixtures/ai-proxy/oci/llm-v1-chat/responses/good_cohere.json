@@ -1,0 +1,14 @@
+{
+  "modelId": "cohere.command-a-03-2025",
+  "modelVersion": "1.0",
+  "chatResponse": {
+    "apiFormat": "COHERE",
+    "text": "The sum of 1 + 1 is 2.",
+    "chatHistory": [
+      { "role": "USER", "message": "What is 1 + 1?" },
+      { "role": "CHATBOT", "message": "The sum of 1 + 1 is 2." }
+    ],
+    "finishReason": "COMPLETE",
+    "usage": { "completionTokens": 12, "promptTokens": 25, "totalTokens": 37 }
+  }
+}

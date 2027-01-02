@@ -37,6 +37,43 @@ local gemini_options_schema = {
   },
 }
 
+local oci_options_schema = {
+  type = "record",
+  required = false,
+  fields = {
+    { region = {
+        type = "string",
+        description = "If using the OCI provider, the region of the OCI Generative AI endpoint, for example " ..
+                      "`us-chicago-1`. Overrides the `OCI_REGION` environment variable.",
+        required = false }},
+    { compartment_id = {
+        type = "string",
+        description = "If using the OCI provider with an OCI identity (`auth.oci_auth_type`), the OCID of the " ..
+                      "compartment the model is used in. Overrides the `OCI_COMPARTMENT_ID` environment variable.",
+        required = false }},
+    { transport = {
+        type = "string",
+        description = "If using the OCI provider, how OCI serves the model: `openai` is its OpenAI-compatible " ..
+                      "endpoint, and `native` is its own chat API, which serves the Cohere models and the endpoints " ..
+                      "of a Dedicated AI Cluster. By default (`auto`) the model's name tells: `cohere.*` and " ..
+                      "`ocid1.generativeaiendpoint...` are `native`.",
+        required = false,
+        one_of = { "auto", "openai", "native" }}},
+    { api_format = {
+        type = "string",
+        description = "If using the OCI provider with the `native` transport, the format of the chat request: " ..
+                      "`cohere` for a Cohere model, `generic` for any other. By default the model's name tells; " ..
+                      "set it for a Cohere model behind the endpoint of a Dedicated AI Cluster.",
+        required = false,
+        one_of = { "generic", "cohere" }}},
+    { project_id = {
+        type = "string",
+        description = "If using the OCI provider with an OCI identity, the OCID of the OCI Generative AI project, " ..
+                      "which the Responses API needs for some models.",
+        required = false }},
+  },
+}
+
 local huggingface_options_schema = {
   type = "record",
   required = false,
@@ -111,6 +148,52 @@ local auth_schema = {
         required = false,
         encrypted = true,
         referenceable = true }},
+    { oci_auth_type = {
+        type = "string",
+        description = "Set this if you are using the OCI provider and the request is signed by an OCI identity " ..
+                      "instead of carrying an OCI Generative AI API key: `api_key` (a user's API signing key), " ..
+                      "`security_token` (a session token and its key, from files) or `oke_workload_identity` " ..
+                      "(the pod's service account on OKE). Setting this will override the `OCI_AUTH_TYPE` " ..
+                      "environment variable for this plugin instance.",
+        required = false,
+        one_of = { "api_key", "security_token", "oke_workload_identity" } }},
+    { oci_tenancy_id = {
+        type = "string",
+        description = "The OCID of the tenancy, for the OCI auth type `api_key`. Setting this will override " ..
+                      "the `OCI_TENANCY_ID` environment variable for this plugin instance.",
+        required = false,
+        referenceable = true }},
+    { oci_user_id = {
+        type = "string",
+        description = "The OCID of the user, for the OCI auth type `api_key`. Setting this will override " ..
+                      "the `OCI_USER_ID` environment variable for this plugin instance.",
+        required = false,
+        referenceable = true }},
+    { oci_fingerprint = {
+        type = "string",
+        description = "The fingerprint of the API signing key, for the OCI auth type `api_key`. Setting this " ..
+                      "will override the `OCI_FINGERPRINT` environment variable for this plugin instance.",
+        required = false,
+        referenceable = true }},
+    { oci_private_key = {
+        type = "string",
+        description = "The private key that signs, in PEM, for the OCI auth type `api_key`. Setting this will " ..
+                      "override the `OCI_PRIVATE_KEY` environment variable for this plugin instance.",
+        required = false,
+        encrypted = true,
+        referenceable = true }},
+    { oci_private_key_file = {
+        type = "string",
+        description = "The file that holds the private key that signs, in PEM, for the OCI auth types `api_key` " ..
+                      "and `security_token`. Setting this will override the `OCI_PRIVATE_KEY_FILE` environment " ..
+                      "variable for this plugin instance.",
+        required = false }},
+    { oci_security_token_file = {
+        type = "string",
+        description = "The file that holds the session's security token, for the OCI auth type `security_token`. " ..
+                      "Setting this will override the `OCI_SECURITY_TOKEN_FILE` environment variable for this " ..
+                      "plugin instance.",
+        required = false }},
     { allow_override = {
         type = "boolean",
         description = "If enabled, the authorization header or parameter can be overridden in the request by the value configured in the plugin.",
@@ -196,6 +279,7 @@ local model_options_schema = {
     { gemini = gemini_options_schema },
     { bedrock = bedrock_options_schema },
     { huggingface = huggingface_options_schema},
+    { oci = oci_options_schema },
   }
 }
 
@@ -209,7 +293,7 @@ local model_schema = {
         type = "string", description = "AI provider request format - Kong translates "
                                     .. "requests to and from the specified backend compatible formats.",
         required = true,
-        one_of = { "openai", "azure", "anthropic", "cohere", "mistral", "llama2", "gemini", "bedrock", "huggingface" }}},
+        one_of = { "openai", "azure", "anthropic", "cohere", "mistral", "llama2", "gemini", "bedrock", "huggingface", "oci" }}},
     { name = {
         type = "string",
         description = "Model name to execute.",
@@ -264,6 +348,16 @@ return {
                           then_field = "auth.allow_override",
                           then_match = { eq = false },
                           then_err = "bedrock and gemini only support auth.allow_override = false" }},
+    { conditional =  { if_field = "auth.oci_auth_type",
+                          if_match = { required = true, one_of = { "api_key", "security_token", "oke_workload_identity" } },
+                          then_field = "auth.allow_override",
+                          then_match = { eq = false },
+                          then_err = "an OCI identity only supports auth.allow_override = false" }},
+    { conditional =  { if_field = "model.provider",
+                          if_match = { eq = "oci" },
+                          then_field = "route_type",
+                          then_match = { one_of = { "llm/v1/chat", "preserve" } },
+                          then_err = "the oci provider only supports the llm/v1/chat and preserve route_types" }},
     { mutually_required = { "auth.header_name", "auth.header_value" }, },
     { mutually_required = { "auth.param_name", "auth.param_value", "auth.param_location" }, },
 

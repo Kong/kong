@@ -1,0 +1,22 @@
+{
+  "modelId": "ocid1.generativeaiendpoint.oc1.us-chicago-1.aaaaexample",
+  "modelVersion": "1.0.0",
+  "chatResponse": {
+    "apiFormat": "GENERIC",
+    "timeCreated": "2026-12-11T19:46:32.771Z",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "ASSISTANT",
+          "content": [
+            { "type": "TEXT", "text": "The sum of 1 + 1 is 2." }
+          ]
+        },
+        "finishReason": "stop",
+        "logprobs": {}
+      }
+    ],
+    "usage": { "completionTokens": 12, "promptTokens": 25, "totalTokens": 37 }
+  }
+}
