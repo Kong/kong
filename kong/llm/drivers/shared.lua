@@ -298,6 +298,11 @@ local function oci_cloud_identity(this_cache, plugin_config)
     return nil
   end
 
+  if auth.allow_override and (auth_type == "api_key" or auth_type == "security_token"
+      or auth_type == "oke_workload_identity") then
+    return { interface = nil, error = "an OCI identity only supports auth.allow_override = false" }
+  end
+
   local identity_key = table.concat({
     auth_type,
     auth.oci_tenancy_id or "",
