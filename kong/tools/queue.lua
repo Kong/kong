@@ -372,11 +372,9 @@ function Queue:delete_frontmost_entry()
 end
 
 
--- Drop the oldest entry, adjusting the semaphore value in the process.  This is
+-- Drop the oldest entry.  This is
 -- called when the queue runs out of space and needs to make space.
 function Queue:drop_oldest_entry()
-  assert(self.semaphore:count() > 0)
-  self.semaphore:wait(0)
   self:delete_frontmost_entry()
 end
 
@@ -384,6 +382,12 @@ end
 -- Process one batch of entries from the queue.  Returns truthy if entries were processed, falsy if there was an
 -- error or no items were on the queue to be processed.
 function Queue:process_once()
+  while self.semaphore:count() > self:count() do
+    if not self.semaphore:wait(0) then
+      break
+    end
+  end
+
   local ok, err = self.semaphore:wait(0)
   if not ok then
     if err ~= "timeout" then
@@ -418,6 +422,11 @@ function Queue:process_once()
     elseif ok then
       entry_count = entry_count + 1
     end
+  end
+
+  entry_count = math_min(entry_count, self:count())
+  if entry_count == 0 then
+    return
   end
 
   local batch = {unpack(self.entries, self.front, self.front + entry_count - 1)}
