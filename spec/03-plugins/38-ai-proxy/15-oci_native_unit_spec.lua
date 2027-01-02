@@ -492,3 +492,109 @@ describe("kong.llm.drivers.oci, OCI's OpenAI-compatible endpoint", function()
     end)
   end)
 end)
+
+describe("kong.llm.drivers.oci, configure_request() target port", function()
+  local driver
+  local ai_plugin_ctx = require "kong.llm.plugin.ctx"
+  local orig_kong, orig_get_model
+  local target
+
+  lazy_setup(function()
+    orig_kong = _G.kong
+    orig_get_model = ai_plugin_ctx.get_request_model_table_inuse
+    driver = require "kong.llm.drivers.oci"
+  end)
+
+  lazy_teardown(function()
+    _G.kong = orig_kong
+    ai_plugin_ctx.get_request_model_table_inuse = orig_get_model
+  end)
+
+  local function configure(upstream_url)
+    target = nil
+    local m = model("meta.llama", {})
+    m.options.upstream_url = upstream_url
+    m.options.upstream_path = "/v1/chat/completions"
+    ai_plugin_ctx.get_request_model_table_inuse = function() return m end
+    _G.kong = {
+      request = {},
+      service = {
+        request = {
+          set_path = function() end,
+          set_raw_query = function() end,
+          set_scheme = function() end,
+          set_header = function() end,
+        },
+        set_target = function(host, port) target = { host = host, port = port } end,
+      },
+    }
+    return driver.configure_request({
+      route_type = "llm/v1/chat", model = m, auth = {}, max_request_body_size = 8192,
+    }, nil)
+  end
+
+  it("defaults an http URL to port 80", function()
+    assert.is_true(configure("http://oci.example.com/x"))
+    assert.same({ host = "oci.example.com", port = 80 }, target)
+  end)
+
+  it("defaults an https URL to port 443", function()
+    assert.is_true(configure("https://oci.example.com/x"))
+    assert.same({ host = "oci.example.com", port = 443 }, target)
+  end)
+
+  it("keeps an explicit port", function()
+    assert.is_true(configure("http://oci.example.com:8080/x"))
+    assert.equal(8080, target.port)
+    assert.is_true(configure("https://oci.example.com:8443/x"))
+    assert.equal(8443, target.port)
+  end)
+end)
+
+describe("kong.llm.drivers.shared, OCI identity with auth.allow_override", function()
+  local shared = require "kong.llm.drivers.shared"
+  local OCI = require "kong.llm.auth.oci"
+  local orig_kong, orig_env
+
+  lazy_setup(function()
+    orig_kong = _G.kong
+    orig_env = OCI.ENV.auth_type
+    _G.kong = { plugin = { get_id = function() return "id" end } }
+  end)
+
+  lazy_teardown(function()
+    OCI.ENV.auth_type = orig_env
+    _G.kong = orig_kong
+  end)
+
+  local function identity(auth, env_type)
+    OCI.ENV.auth_type = env_type
+    return shared.cloud_identity_function({}, {
+      model = { provider = "oci" }, auth = auth,
+    })
+  end
+
+  it("rejects an environment identity when allow_override is true", function()
+    local r = identity({ allow_override = true }, "api_key")
+    assert.is_nil(r.interface)
+    assert.equal("an OCI identity only supports auth.allow_override = false", r.error)
+  end)
+
+  for _, env_type in ipairs({ "security_token", "oke_workload_identity" }) do
+    it("rejects an environment " .. env_type .. " identity when allow_override is true", function()
+      local r = identity({ allow_override = true }, env_type)
+      assert.is_nil(r.interface)
+      assert.equal("an OCI identity only supports auth.allow_override = false", r.error)
+    end)
+  end
+
+  it("rejects a configured identity when allow_override is true", function()
+    local r = identity({ allow_override = true, oci_auth_type = "security_token" })
+    assert.is_nil(r.interface)
+    assert.matches("allow_override = false", r.error, nil, true)
+  end)
+
+  it("keeps the unsigned API-key mode", function()
+    assert.is_nil(identity({ allow_override = true }, nil))
+  end)
+end)
